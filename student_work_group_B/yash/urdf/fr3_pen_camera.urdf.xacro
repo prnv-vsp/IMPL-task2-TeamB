@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FR3 + Franka Hand + Franka's 3D-printed D435 mount + Intel RealSense D435 + pen.
+
+  Build:  xacro urdf/fr3_pen_camera.urdf.xacro pen_case:=A > fr3_pen_camera.urdf
+
+  Arguments (on top of Franka's own fr3.urdf.xacro arguments):
+    pen_case     A = pen along the TCP z axis (hand points down to draw)
+                 B = pen along the TCP x axis (wrist turned 90 deg to draw)
+    pen_length   metres, default 0.150
+    pen_radius   metres, default 0.008 (16 mm diameter marker)
+    camera_side  +1 = mount on the hand's +x screw hole, -1 = on the -x one
+    board_z      height of the drawing surface in the base frame, default -0.010
+                 (10 mm below the robot's base plane)
+    board_x_min / board_x_max / board_y_min / board_y_max
+                 board extent in the base frame, metres. Default: the robot's
+                 right side (-y), x -0.50..0.90, y -1.00..-0.10 (the base is
+                 +-0.094 m wide, so the board starts just beside it)
+
+  Mount placement (from Franka's "Camera Mount Setup Guide", R02241, Fig. 1,
+  checked against the STL and the hand mesh):
+    * the mount's M6 counterbore (STL x=38, y=30 mm) sits on the hand's ear
+      screw hole at hand x=+-25 mm, y=0; the mount's top face is flush with
+      the flange face (hand z=0) and its 7.5 mm recess wraps the ear.
+    * the D435's back is screwed (2x M3, 45 mm apart) to the mount face at
+      hand z=40 mm; the camera looks along +z (towards the fingertips), its
+      centre is 50 mm from the hand axis and its glass is 65 mm below the
+      flange -> both numbers match the guide's drawing.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="fr3">
+
+  <!-- Franka's arm + hand, unchanged -->
+  <xacro:include filename="$(find franka_description)/robots/fr3/fr3.urdf.xacro"/>
+  <xacro:include filename="$(find realsense2_description)/urdf/_d435.urdf.xacro"/>
+
+  <xacro:arg name="pen_case" default="A"/>
+  <xacro:arg name="pen_length" default="0.150"/>
+  <xacro:arg name="pen_radius" default="0.008"/>
+  <xacro:arg name="camera_side" default="1"/>
+  <xacro:arg name="board_z" default="-0.010"/>
+  <xacro:arg name="board_x_min" default="-0.50"/>
+  <xacro:arg name="board_x_max" default="0.90"/>
+  <xacro:arg name="board_y_min" default="-1.00"/>
+  <xacro:arg name="board_y_max" default="-0.10"/>
+  <!-- sim:=true adds a ros2_control block with mock hardware (simulation only) -->
+  <xacro:arg name="sim" default="false"/>
+
+  <xacro:property name="side" value="$(arg camera_side)"/>
+  <xacro:property name="pen_len" value="$(arg pen_length)"/>
+  <xacro:property name="pen_r" value="$(arg pen_radius)"/>
+  <xacro:property name="mount_mesh" value="file://${xacro.abs_filename('../meshes/RealSenseD435_Camera_Mount.stl')}"/>
+
+  <!-- ===== Camera mount (STL is in mm, origin at a corner of its bounding box) ===== -->
+  <link name="camera_mount">
+    <visual>
+      <geometry><mesh filename="${mount_mesh}" scale="0.001 0.001 0.001"/></geometry>
+      <material name="mount_black"><color rgba="0.12 0.12 0.12 1"/></material>
+    </visual>
+    <!-- collision: two boxes instead of the 300k-triangle STL -->
+    <collision>  <!-- post next to the hand (incl. the anti-rotation tab) -->
+      <origin xyz="0.0385 0.030 0.025"/>
+      <geometry><box size="0.019 0.060 0.050"/></geometry>
+    </collision>
+    <collision>  <!-- arm that carries the camera -->
+      <origin xyz="0.0145 0.030 0.035"/>
+      <geometry><box size="0.029 0.060 0.010"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0.025 0.030 0.030"/>
+      <mass value="0.03"/>
+      <inertia ixx="1e-5" iyy="1e-5" izz="1e-5" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+  <joint name="camera_mount_joint" type="fixed">
+    <parent link="fr3_hand"/>
+    <child link="camera_mount"/>
+    <!-- +x side: hand = Rz(pi) * stl + (63, 30, 0) mm ; -x side: hand = stl - (63, 30, 0) mm -->
+    <xacro:if value="${side > 0}">
+      <origin xyz="0.063 0.030 0" rpy="0 0 ${pi}"/>
+    </xacro:if>
+    <xacro:unless value="${side > 0}">
+      <origin xyz="-0.063 -0.030 0" rpy="0 0 0"/>
+    </xacro:unless>
+  </joint>
+
+  <!-- ===== Intel RealSense D435 (Intel's model) =====
+       Its root frame is camera_bottom_screw_frame: x = viewing direction, z = camera top.
+       Here x -> hand +z (looking at the fingertips), z -> away from the hand.
+       In that frame the camera box centre is at (10.6, 0, 12.5) mm, so this origin puts
+       the box at hand x = side*(37.5..62.5) mm, z = 40..65 mm, centred on y = 0. -->
+  <xacro:if value="${side > 0}">
+    <xacro:sensor_d435 parent="fr3_hand" name="camera" use_nominal_extrinsics="true">
+      <origin xyz="0.0375 0 0.0419" rpy="0 ${-pi/2} ${pi}"/>
+    </xacro:sensor_d435>
+  </xacro:if>
+  <xacro:unless value="${side > 0}">
+    <xacro:sensor_d435 parent="fr3_hand" name="camera" use_nominal_extrinsics="true">
+      <origin xyz="-0.0375 0 0.0419" rpy="0 ${-pi/2} 0"/>
+    </xacro:sensor_d435>
+  </xacro:unless>
+
+  <!-- ===== Pen: a cylinder held between the fingers =====
+       Datum end at the TCP (between the fingertips), pen_len long.
+       pen_tip is the drawing point; its +z is the pen's pointing direction. -->
+  <link name="pen">
+    <visual>
+      <origin xyz="0 0 ${pen_len/2}"/>
+      <geometry><cylinder radius="${pen_r}" length="${pen_len}"/></geometry>
+      <material name="pen_blue"><color rgba="0.1 0.3 0.9 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${pen_len/2}"/>
+      <geometry><cylinder radius="${pen_r}" length="${pen_len}"/></geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 ${pen_len/2}"/>
+      <mass value="0.02"/>
+      <inertia ixx="4e-5" iyy="4e-5" izz="1e-6" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
+  <joint name="pen_joint" type="fixed">
+    <parent link="fr3_hand_tcp"/>
+    <child link="pen"/>
+    <xacro:if value="${'$(arg pen_case)' == 'A'}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>            <!-- pen along TCP z -->
+    </xacro:if>
+    <xacro:if value="${'$(arg pen_case)' == 'B'}">
+      <origin xyz="0 0 0" rpy="0 ${pi/2} 0"/>      <!-- pen along TCP x -->
+    </xacro:if>
+  </joint>
+
+  <link name="pen_tip"/>
+  <joint name="pen_tip_joint" type="fixed">
+    <parent link="pen"/>
+    <child link="pen_tip"/>
+    <origin xyz="0 0 ${pen_len}"/>
+  </joint>
+
+  <!-- ===== Drawing board: horizontal plate to the robot's right (-y) =====
+       Its top face is the drawing plane, at z = board_z in the base frame.
+       board_surface: origin at the centre of that top face, axes = base axes. -->
+  <xacro:property name="bx0" value="$(arg board_x_min)"/>
+  <xacro:property name="bx1" value="$(arg board_x_max)"/>
+  <xacro:property name="by0" value="$(arg board_y_min)"/>
+  <xacro:property name="by1" value="$(arg board_y_max)"/>
+  <xacro:property name="bz" value="$(arg board_z)"/>
+  <xacro:property name="board_thickness" value="0.020"/>
+
+  <link name="board_surface">
+    <visual>
+      <origin xyz="0 0 ${-board_thickness/2}"/>
+      <geometry><box size="${bx1-bx0} ${by1-by0} ${board_thickness}"/></geometry>
+      <material name="board_white"><color rgba="0.95 0.95 0.92 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${-board_thickness/2}"/>
+      <geometry><box size="${bx1-bx0} ${by1-by0} ${board_thickness}"/></geometry>
+    </collision>
+  </link>
+  <joint name="board_joint" type="fixed">
+    <parent link="base"/>
+    <child link="board_surface"/>
+    <origin xyz="${(bx0+bx1)/2} ${(by0+by1)/2} ${bz}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ===== Simulation only: mock hardware that follows position commands =====
+       The real FR3 uses Franka's own hardware interface and controllers instead.
+       Joints start in Franka's ready pose; the fingers stay closed on the pen. -->
+  <xacro:if value="$(arg sim)">
+    <xacro:property name="ready" value="${[0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]}"/>
+    <xacro:macro name="sim_arm_joint" params="i">
+      <joint name="fr3_joint${i}">
+        <command_interface name="position"/>
+        <state_interface name="position">
+          <param name="initial_value">${ready[i-1]}</param>
+        </state_interface>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+    <ros2_control name="FR3SimHardware" type="system">
+      <hardware>
+        <plugin>mock_components/GenericSystem</plugin>
+      </hardware>
+      <xacro:sim_arm_joint i="1"/>
+      <xacro:sim_arm_joint i="2"/>
+      <xacro:sim_arm_joint i="3"/>
+      <xacro:sim_arm_joint i="4"/>
+      <xacro:sim_arm_joint i="5"/>
+      <xacro:sim_arm_joint i="6"/>
+      <xacro:sim_arm_joint i="7"/>
+      <joint name="fr3_finger_joint1">
+        <state_interface name="position">
+          <param name="initial_value">${pen_r}</param>
+        </state_interface>
+      </joint>
+    </ros2_control>
+  </xacro:if>
+
+</robot>

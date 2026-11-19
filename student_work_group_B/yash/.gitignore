@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.npz
+*.urdf
+*.srdf
+board_calibration.yaml
+markers/
