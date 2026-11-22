@@ -1,6 +1,6 @@
 """Show the FR3 + hand + D435 mount + D435 + pen in RViz, with joint sliders.
 
-    ros2 launch launch/view_model.launch.py               # pen case A
+    ros2 launch launch/view_model.launch.py               # empty hand, pen + duster on the board
     ros2 launch launch/view_model.launch.py pen_case:=B   # pen case B
     ... camera_side:=-1   to put the camera on the hand's other screw hole
 """
@@ -14,6 +14,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 XACRO = os.path.join(PROJECT, 'urdf', 'fr3_pen_camera.urdf.xacro')  # absolute path -> absolute mesh path
+BUILD = os.path.join(PROJECT, 'urdf', 'build_urdf.py')   # xacro + bare fingers when tools:=true
 RVIZ = os.path.join(PROJECT, 'launch', 'view_model.rviz')
 
 PEN_RADIUS = 0.008  # keep equal to the xacro default; the fingers close onto it
@@ -29,13 +30,15 @@ def generate_launch_description():
     camera_side = LaunchConfiguration('camera_side')
 
     robot_description = ParameterValue(
-        Command(['xacro ', XACRO, ' hand:=true',
-                 ' pen_case:=', pen_case, ' camera_side:=', camera_side,
+        Command([BUILD, ' hand:=true',
+                 ' pen_case:=', pen_case, ' tools:=', LaunchConfiguration('tools'), ' camera_side:=', camera_side,
                  ' pen_radius:=', str(PEN_RADIUS)]),
         value_type=str)
 
     return LaunchDescription([
-        DeclareLaunchArgument('pen_case', default_value='A', description='A: pen along TCP z, B: along TCP x'),
+        DeclareLaunchArgument('pen_case', default_value='none',
+                              description='none: empty hand (pen stands on the board), A: pen along TCP z, B: along TCP x'),
+        DeclareLaunchArgument('tools', default_value='true', description='gripper attachments, pen and duster from cad/'),
         DeclareLaunchArgument('camera_side', default_value='1', description='1 or -1: which hand screw hole'),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': robot_description}]),

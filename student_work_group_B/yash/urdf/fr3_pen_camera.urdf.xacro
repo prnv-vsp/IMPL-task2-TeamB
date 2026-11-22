@@ -7,6 +7,12 @@
   Arguments (on top of Franka's own fr3.urdf.xacro arguments):
     pen_case     A = pen along the TCP z axis (hand points down to draw)
                  B = pen along the TCP x axis (wrist turned 90 deg to draw)
+                 none = empty hand (the pen stands on the board, see tools)
+    tools        true = the team's CAD parts (cad/*.step -> meshes/tools/):
+                 a gripper attachment clipped on each finger, and the pen with
+                 attachment + the duster standing on the board
+    pen_stand_x / pen_stand_y, duster_x / duster_y
+                 where the pen and the duster stand on the board (base frame, m)
     pen_length   metres, default 0.150
     pen_radius   metres, default 0.008 (16 mm diameter marker)
     camera_side  +1 = mount on the hand's +x screw hole, -1 = on the -x one
@@ -44,6 +50,11 @@
   <xacro:arg name="board_y_max" default="-0.10"/>
   <!-- sim:=true adds a ros2_control block with mock hardware (simulation only) -->
   <xacro:arg name="sim" default="false"/>
+  <xacro:arg name="tools" default="true"/>
+  <xacro:arg name="pen_stand_x" default="0.70"/>
+  <xacro:arg name="pen_stand_y" default="-0.20"/>
+  <xacro:arg name="duster_x" default="0.70"/>
+  <xacro:arg name="duster_y" default="-0.30"/>
 
   <xacro:property name="side" value="$(arg camera_side)"/>
   <xacro:property name="pen_len" value="$(arg pen_length)"/>
@@ -102,6 +113,7 @@
   <!-- ===== Pen: a cylinder held between the fingers =====
        Datum end at the TCP (between the fingertips), pen_len long.
        pen_tip is the drawing point; its +z is the pen's pointing direction. -->
+  <xacro:if value="${'$(arg pen_case)' in ('A', 'B')}">
   <link name="pen">
     <visual>
       <origin xyz="0 0 ${pen_len/2}"/>
@@ -135,6 +147,7 @@
     <child link="pen_tip"/>
     <origin xyz="0 0 ${pen_len}"/>
   </joint>
+  </xacro:if>
 
   <!-- ===== Drawing board: horizontal plate to the robot's right (-y) =====
        Its top face is the drawing plane, at z = board_z in the base frame.
@@ -163,9 +176,105 @@
     <origin xyz="${(bx0+bx1)/2} ${(by0+by1)/2} ${bz}" rpy="0 0 0"/>
   </joint>
 
+  <!-- ===== Team CAD parts (tools:=true) =====
+       STEP files in cad/, converted to STL (mm) by cad/step_to_stl.py. -->
+  <xacro:if value="$(arg tools)">
+    <xacro:property name="tool_mesh" value="file://${xacro.abs_filename('../meshes/tools')}"/>
+
+    <!-- Gripper attachment, one per finger. The Franka Hand's black pads are taken off
+         (urdf/build_urdf.py swaps in a pad-free finger mesh) and the attachment slides over
+         the bare metal fingertip: the 5.4 x 19 mm slot takes the 5 x 17.8 mm metal finger,
+         the 3 mm back wall sits on the finger's outside, and the two 47 deg slanted faces
+         take the pad's place, forming a V towards the other finger. Both attachments
+         together hold the pen on 4 lines. The hole in the back wall lines up with the pad's
+         screw (finger z = 45 mm); the 4 mm lip is at the hand end, on the V side, so the
+         pen can't be pushed up into the hand when it presses on the board.
+         The 28 mm pen cap sits in the V with each finger at 5.3 mm (gripper 10.6 mm).
+         STEP frame -> finger frame: STEP +x -> finger -y (V towards the other finger),
+         STEP z -> finger +z, STEP point (69.26, 0, 55) mm (slot's inner wall, hole centre)
+         -> (0, 9.4, 45) mm (metal finger's inner face, pad screw). Both finger frames
+         point +y outwards, so the same origin works for both. -->
+    <xacro:macro name="finger_attachment" params="finger">
+      <link name="${finger}_attachment">
+        <visual>
+          <geometry><mesh filename="${tool_mesh}/gripper_attachment.stl" scale="0.001 0.001 0.001"/></geometry>
+          <material name="attachment_orange"><color rgba="0.95 0.45 0.1 1"/></material>
+        </visual>
+        <collision>
+          <origin xyz="0.0684 0 0.056"/>
+          <geometry><box size="0.015 0.027 0.030"/></geometry>
+        </collision>
+        <inertial>
+          <origin xyz="0.0684 0 0.056"/>
+          <mass value="0.006"/>
+          <inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" ixz="0" iyz="0"/>
+        </inertial>
+      </link>
+      <joint name="${finger}_attachment_joint" type="fixed">
+        <parent link="${finger}"/>
+        <child link="${finger}_attachment"/>
+        <origin xyz="0 0.07866 -0.010" rpy="0 0 ${-pi/2}"/>
+      </joint>
+    </xacro:macro>
+    <xacro:finger_attachment finger="fr3_leftfinger"/>
+    <xacro:finger_attachment finger="fr3_rightfinger"/>
+
+    <!-- Pen with attachment, standing on the board, tip down.
+         STEP frame: pen axis = z, tip at z = -107 mm, 28 mm cap (the part the gripper
+         takes) from z = 0 to 52 mm. pen_stand_tip = tip on the board surface. -->
+    <link name="pen_stand">
+      <visual>
+        <geometry><mesh filename="${tool_mesh}/pen_with_attachment.stl" scale="0.001 0.001 0.001"/></geometry>
+        <material name="pen_blue"><color rgba="0.1 0.3 0.9 1"/></material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0.026"/>
+        <geometry><cylinder radius="0.014" length="0.052"/></geometry>
+      </collision>
+      <collision>
+        <origin xyz="0 0 -0.0435"/>
+        <geometry><cylinder radius="0.0092" length="0.127"/></geometry>
+      </collision>
+    </link>
+    <joint name="pen_stand_joint" type="fixed">
+      <parent link="base"/>
+      <child link="pen_stand"/>
+      <origin xyz="$(arg pen_stand_x) $(arg pen_stand_y) ${bz + 0.107}"/>
+    </joint>
+    <link name="pen_stand_tip"/>
+    <joint name="pen_stand_tip_joint" type="fixed">
+      <parent link="pen_stand"/>
+      <child link="pen_stand_tip"/>
+      <origin xyz="0 0 -0.107"/>
+    </joint>
+
+    <!-- Duster, wide pad down on the board, 25 mm handle up.
+         STEP frame: handle z = 0..32 mm, 48.7 mm pad z = 32..40 mm -> flipped. -->
+    <link name="duster">
+      <visual>
+        <geometry><mesh filename="${tool_mesh}/duster.stl" scale="0.001 0.001 0.001"/></geometry>
+        <material name="duster_grey"><color rgba="0.35 0.35 0.4 1"/></material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0.036"/>
+        <geometry><cylinder radius="0.0244" length="0.008"/></geometry>
+      </collision>
+      <collision>
+        <origin xyz="0 0 0.016"/>
+        <geometry><cylinder radius="0.0125" length="0.032"/></geometry>
+      </collision>
+    </link>
+    <joint name="duster_joint" type="fixed">
+      <parent link="base"/>
+      <child link="duster"/>
+      <origin xyz="$(arg duster_x) $(arg duster_y) ${bz + 0.040}" rpy="${pi} 0 0"/>
+    </joint>
+  </xacro:if>
+
   <!-- ===== Simulation only: mock hardware that follows position commands =====
        The real FR3 uses Franka's own hardware interface and controllers instead.
-       Joints start in Franka's ready pose; the fingers stay closed on the pen. -->
+       Joints start in Franka's ready pose; the fingers stay closed on the pen
+       (pen_case A/B) or open at 35 mm each (pen_case none). -->
   <xacro:if value="$(arg sim)">
     <xacro:property name="ready" value="${[0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]}"/>
     <xacro:macro name="sim_arm_joint" params="i">
@@ -190,7 +299,7 @@
       <xacro:sim_arm_joint i="7"/>
       <joint name="fr3_finger_joint1">
         <state_interface name="position">
-          <param name="initial_value">${pen_r}</param>
+          <param name="initial_value">${pen_r if '$(arg pen_case)' in ('A', 'B') else 0.035}</param>
         </state_interface>
       </joint>
     </ros2_control>

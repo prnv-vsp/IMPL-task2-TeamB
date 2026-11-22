@@ -5,3 +5,4 @@ __pycache__/
 *.srdf
 board_calibration.yaml
 markers/
+meshes/tools/finger_no_pad.dae

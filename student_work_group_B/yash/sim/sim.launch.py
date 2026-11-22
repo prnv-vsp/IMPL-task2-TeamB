@@ -1,6 +1,6 @@
 """Simulation: FR3 + hand + D435 mount + D435 + pen + board, with an arm that moves.
 
-    ros2 launch sim/sim.launch.py              # pen case A
+    ros2 launch sim/sim.launch.py              # empty hand, pen + duster on the board
     ros2 launch sim/sim.launch.py pen_case:=B rviz:=false
 
 Then, in a second terminal:   python3 calibration_sim.py --yes
@@ -25,12 +25,13 @@ from launch_ros.parameter_descriptions import ParameterValue
 SIM = os.path.dirname(os.path.realpath(__file__))
 PROJECT = os.path.dirname(SIM)
 XACRO = os.path.join(PROJECT, 'urdf', 'fr3_pen_camera.urdf.xacro')
+BUILD = os.path.join(PROJECT, 'urdf', 'build_urdf.py')   # xacro + bare fingers when tools:=true
 
 
 def generate_launch_description():
     robot_description = {'robot_description': ParameterValue(
-        Command(['xacro ', XACRO, ' hand:=true sim:=true',
-                 ' pen_case:=', LaunchConfiguration('pen_case'),
+        Command([BUILD, ' hand:=true sim:=true',
+                 ' pen_case:=', LaunchConfiguration('pen_case'), ' tools:=', LaunchConfiguration('tools'),
                  ' camera_side:=', LaunchConfiguration('camera_side')]),
         value_type=str)}
 
@@ -40,7 +41,9 @@ def generate_launch_description():
                      arguments=['fr3_arm_controller', '--controller-manager', '/controller_manager'])
 
     return LaunchDescription([
-        DeclareLaunchArgument('pen_case', default_value='A', description='A: pen along TCP z, B: along TCP x'),
+        DeclareLaunchArgument('pen_case', default_value='none',
+                              description='none: empty hand (pen stands on the board), A: pen along TCP z, B: along TCP x'),
+        DeclareLaunchArgument('tools', default_value='true', description='gripper attachments, pen and duster from cad/'),
         DeclareLaunchArgument('camera_side', default_value='1', description='1 or -1: which hand screw hole'),
         DeclareLaunchArgument('rviz', default_value='true'),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
