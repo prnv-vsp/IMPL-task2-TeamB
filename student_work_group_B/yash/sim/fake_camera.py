@@ -41,7 +41,7 @@ def quat_to_R(q):
 class FakeCamera(Node):
     def __init__(self):
         super().__init__('fake_d435')
-        self.size = self.declare_parameter('marker_size', 0.150).value
+        self.size = self.declare_parameter('marker_size', 0.050).value
         xy = self.declare_parameter('marker_xy', [0.15, -0.55, 0.60, -0.55, 0.60, -0.25, 0.15, -0.25]).value
         a, b, c = self.declare_parameter('board_plane', [0.0, 0.0, -0.010]).value
         rate = self.declare_parameter('rate', 10.0).value
