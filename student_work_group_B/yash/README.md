@@ -10,6 +10,9 @@ one that runs against the simulation and one for the real FR3 + Intel RealSense 
 | Simulation setup | `sim/sim.launch.py`, `sim/controllers.yaml`, `sim/fake_camera.py`, `sim/aruco_render.py`, `sim/sim.rviz` |
 | Calibration in simulation | `calibration_sim.py` |
 | Calibration on the real robot | `calibration_real.py` |
+| Tool CAD (STEP) | `cad/`: pen, pen + attachment, duster, gripper attachment, caps, spring, D435 mount |
+| Pen-mount study notes | `handoff.md` (case A vs. B reachability, machine setup, gotchas) |
+| Franka camera-mount guide | `docs/Franka_Camera_Mount_Guide_R02241.pdf` |
 
 ## Requirements
 
