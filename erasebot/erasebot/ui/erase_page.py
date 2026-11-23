@@ -10,7 +10,7 @@ from .. import pipeline, services
 from ..contracts import JobSettings
 from ..drawing.strokes import ERASER_COLOR, PENS
 from ..vision import render
-from ..vision.rectify import annotate, detect_markers, layout_problem
+from ..vision.rectify import annotate, detect_markers, layout_problem, rectify
 from . import state, widgets
 
 LAYERS = ["Photo", "Ink", "Cells", "Path"]
@@ -153,6 +153,34 @@ def _camera_card(st, board):
     live()
 
 
+def _rectified_live(st, board, analysed: bool):
+    """The camera image rectified onto the board, now (like Board mode's camera check)."""
+    ss = st.session_state
+
+    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
+    def live():
+        try:
+            frame = services.frame(ss.camera_source, board)
+        except services.NotAvailable as exc:
+            st.caption(str(exc))
+            return
+        if frame is None:
+            st.caption("No image.")
+            return
+        markers = detect_markers(frame.image)
+        if layout_problem(markers):
+            st.caption("Markers not in the agreed layout: see the camera view.")
+            return
+        view = rectify(frame, board, px_per_mm=1.0)
+        if view is None:
+            st.caption("Need at least 2 board markers in view to rectify.")
+            return
+        st.image(render.image_to_jpeg_bytes(view.image), width="stretch",
+                 caption="Live" + (" (the ink, cells and path below are from the last look)" if analysed
+                                   else " · click Look at the board to find the ink"))
+    live()
+
+
 def page(st):
     ss = st.session_state
     board = state.board(ss)
@@ -167,13 +195,17 @@ def page(st):
         st.markdown("**Camera**")
         _camera_card(st, board)
     with right, st.container(border=True):
-        st.markdown("**Board, rectified**")
-        if shown is None:
-            st.caption("Click Look at the board to rectify the current camera image onto the board.")
+        c1, c2 = st.columns([2, 1], vertical_alignment="center")
+        c1.markdown("**Board, rectified**")
+        live = shown is None or c2.toggle("Live", key="rect_live",
+                                          help="Off: the image of the last Look at the board, which the ink, cells "
+                                               "and path below come from. On: the camera now.")
+        if live:
+            _rectified_live(st, board, analysed=shown is not None)
         else:
             found = shown.view.markers_found
             st.image(shown.view.image, width="stretch",
-                     caption=f"Markers {', '.join(map(str, found)) or 'given'} · "
+                     caption=f"Last look · markers {', '.join(map(str, found)) or 'given'} · "
                              f"{shown.view.px_per_mm:g} px/mm · taken {_age(shown.frame.stamp)}")
 
     # ---------- steps ----------

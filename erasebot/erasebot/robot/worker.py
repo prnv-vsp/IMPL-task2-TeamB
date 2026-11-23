@@ -66,7 +66,8 @@ class ProcessRunner:
         env = dict(os.environ)
         self.result, self._stderr = None, []
         with self._lock:
-            self._status = RunStatus(state="running", message="starting the robot process", log=[f"start {job.name}"])
+            self._status = RunStatus(state="running", message="starting the robot process (loading Python)",
+                                     log=[f"start {job.name}"])
         self._proc = subprocess.Popen([sys.executable, "-m", "erasebot.robot.worker"], cwd=PACKAGE_ROOT, env=env,
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                       text=True, bufsize=1)

@@ -102,7 +102,12 @@ class ImpedanceRunner:
             self.result = None
             tool = st.tool if touch else ("eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen")
             speed = float(st.extra.get("sim_speed", self.speed))
+            self._update(message="connecting to the robot (FCI)" if self.backend == "real"
+                         else "building the simulation")
+            t_conn = time.time()
             robot = self._robot(job, tool, board, config, dry)
+            self._log(f"{'connected' if self.backend == 'real' else 'simulation ready'} in {time.time() - t_conn:.1f} s")
+            self._update(message="checking and planning the path")
             s0 = robot.read_state() if self.backend == "sim" else robot.read_once()
             if self.backend == "real" and not link.realtime_kernel():
                 self._log("WARNING: no real-time kernel: the 1 kHz loop may break off (use the lab PC).")
@@ -143,7 +148,8 @@ class ImpedanceRunner:
                       f"{plan.duration:.1f} s, no contact" if dry else
                       f"{len(strokes)} strokes, plan {plan.duration:.1f} s, {tool}, {st.force_n:g} N")
             self._update(forces=[])
-            self._update(message="running")
+            self._log(f"ready to move {time.time() - t_wall:.1f} s after the job started")
+            self._update(message="moving to the start")
 
             tap = _Tap(robot)
             view = (_View(robot, board, job.board, float(st.extra.get("sim_fps", VIEW_FPS)))
@@ -182,7 +188,10 @@ class ImpedanceRunner:
                            else f"moving ({got}/{len(plan.targets)} contacts)")
                 else:
                     k = plan.stroke_at(t)
-                    msg = f"stroke {max(k, 0) + 1}/{len(strokes)}"
+                    if k < 0:
+                        msg = "moving to the start" if t < plan.duration / 2 else "moving away from the board"
+                    else:
+                        msg = f"stroke {k + 1}/{len(strokes)}" + (" (dry run)" if dry else "")
                 with self._lock:
                     fh = self._status.forces
                     fh.append((round(t, 3), round(f_filt[0], 2)))

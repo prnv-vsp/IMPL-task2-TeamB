@@ -49,6 +49,7 @@ def start_job(ss, strokes: StrokeList, settings: JobSettings, name: str) -> None
         runner.start(Job(strokes, board, settings, name))
         ss.run_backend = settings.backend
         ss.run_name = name
+        ss.run_started_at = time.time()
         state.log(ss, f"Started {name} on {services.BACKENDS[settings.backend]} ({len(strokes.strokes)} strokes)")
         ss.msg = None
     except services.NotAvailable as exc:
@@ -105,8 +106,12 @@ def run_panel(st, *, on_finish=None) -> None:
             c1.markdown(f"**{name}** · {services.BACKENDS.get(ss.run_backend, ss.run_backend)} · {status.state}")
             c2.button("Stop", on_click=stop_job, args=(ss,), disabled=not status.running, type="primary",
                       width="stretch", key="stop_" + name)
-            st.progress(min(max(status.progress, 0.0), 1.0),
-                        text=status.message or f"stroke {status.stroke_index}")
+            preparing = status.running and status.progress <= 0.0
+            text = status.message or f"stroke {status.stroke_index}"
+            if preparing:
+                waited = time.time() - ss.get("run_started_at", time.time())
+                text = f"⏳ {text} · {waited:.0f} s (the robot does not move yet)"
+            st.progress(min(max(status.progress, 0.0), 1.0), text=text)
             if status.state == "error":
                 st.error(status.message)
             runner = _runner(ss)
