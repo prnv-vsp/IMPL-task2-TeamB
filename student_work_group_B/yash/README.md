@@ -140,29 +140,35 @@ The joints above put the camera 0.55 m straight above the sim's markers.
 
 ### On the real robot: `calibration_real.py`
 
+No ROS at run time and **the robot is never moved**: pylibfranka only reads the joint angles,
+pyrealsense2 reads the D435. Put the arm where the camera sees all 4 markers (Desk jogging or
+hand guiding), e.g. J1..J7 = -45, 0, 0, -55, 0, 60, 90 deg.
+
 ```bash
-# camera driver + live view (keep running): green = usable marker, "4/4" counter
-ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true rgb_camera.color_profile:=1280,720,30
-ros2 run rqt_image_view rqt_image_view /calibration/overlay
-
-# step 1: arm weightless (Desk: brakes open, FCI on); drag until 4/4, hold still, press Enter
-ros2 launch franka_bringup example.launch.py controller_name:=gravity_compensation_example_controller
-python3 calibration_real.py --save-pose master_pose.yaml            # namespace NS_1
-#         then stop the Franka launch (Ctrl-C)
-
-# step 2: Franka's joint trajectory controller; the script asks before it moves
-ros2 launch franka_fr3_moveit_config moveit.launch.py robot_ip:=<FR3 IP>
-python3 calibration_real.py --pose-file master_pose.yaml --marker-size 0.050
+# Desk: brakes open, FCI on; no franka_ros2 launch running; nothing else using the camera
+source /opt/ros/humble/setup.bash && source ~/franka_ros2_ws/install/setup.bash   # xacro for the model
+source ~/IMPL_Assignemnt2_FR3/bin/activate                                       # pylibfranka 0.20.4, pyrealsense2
+python3 calibration_real.py --ip 172.16.0.2 --marker-size 0.050
+# without a robot connection: joint angles typed in [rad]
+python3 calibration_real.py --joints -0.7854 0 0 -0.9599 0 1.0472 1.5708 --marker-size 0.050
 ```
 
-Extra checks, printed when the topics exist:
+A live window shows the camera with the markers outlined (green = usable, "4/4" counter).
+Click in it (or press Space) to calibrate: 30 frames + joint angles, arm must stay still.
+It prints and saves to `board_calibration.yaml` (section `board`, base frame, metres):
+
+- **4 corner points** P0..P3: marker centres projected onto the fitted plane,
+- **4 edges** P0->P1->P2->P3->P0: vector, length, unit direction,
+- **normal**: unit vector pointing up out of the board,
+
+plus the plane equation and `T_base_drawing`. Click again to redo, q / Esc to quit.
+
+Extra checks after each calibration:
 
 - **Depth**: distance to each marker from the D435 depth image vs. from the ArUco pose
   (catches a wrong `--marker-size`).
-- **FK**: our model's `fr3_hand_tcp` vs. Franka's own `current_pose` (catches a wrong robot model;
+- **FK**: our model's `fr3_hand_tcp` vs. Franka's own `O_T_EE` (catches a wrong robot model;
   needs the Franka Hand set as end effector in Desk).
-
-Keep a hand on the external stop button in both steps.
 
 ### Accuracy in simulation
 
@@ -181,5 +187,5 @@ using the D435 depth for each marker's distance, would improve this.
 - **Camera orientation.** The model has the D435's top facing away from the hand. If it is
   mounted the other way round, positions come out wrong: compare the live image with reality.
 - **Lab PC software.** The course PC is set up with libfranka (and suggests pylibfranka).
-  `calibration_real.py` needs ROS 2 Humble + franka_ros2 + realsense2_camera on that PC; check
-  before the robot session.
+  `calibration_real.py` needs pylibfranka (matching the robot's libfranka version), pyrealsense2,
+  and xacro + franka_description for the model; check before the robot session.

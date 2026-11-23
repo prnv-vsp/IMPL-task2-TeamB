@@ -319,14 +319,47 @@ def report(points_base, chain_log):
         print('  [' + '  '.join(f'{v:+.5f}' for v in row) + ']')
     print('  marker centres in the drawing frame [m]: ' +
           ', '.join(f'ID {i} ({u:+.3f}, {v:+.3f})' for i, (u, v, _) in zip(MARKER_IDS, local)))
-    return dict(points=P, abc=(a, b, c), normal=n, d=d, residuals=res, T_draw=T, triples=triples)
+
+    edges = board_edges(proj)
+    print('\n================ BOARD (base frame, metres) ================')
+    print('4 corner points (marker centres projected onto the fitted plane):')
+    for i, p in zip(MARKER_IDS, proj):
+        print(f'  P{i} = [{p[0]:+.4f}, {p[1]:+.4f}, {p[2]:+.4f}]')
+    print('4 edges (going round 0 -> 1 -> 2 -> 3 -> 0):')
+    for e in edges:
+        v, u = e['vector'], e['direction']
+        print(f'  P{e["from"]} -> P{e["to"]}:  length {e["length"]:.4f}   '
+              f'vector [{v[0]:+.4f}, {v[1]:+.4f}, {v[2]:+.4f}]   direction [{u[0]:+.4f}, {u[1]:+.4f}, {u[2]:+.4f}]')
+    print(f'Normal (unit, pointing up out of the board): [{n[0]:+.6f}, {n[1]:+.6f}, {n[2]:+.6f}]')
+    return dict(points=P, abc=(a, b, c), normal=n, d=d, residuals=res, T_draw=T, triples=triples,
+                corners=proj, edges=edges)
+
+
+def board_edges(corners):
+    """Edges P0->P1->P2->P3->P0: vector, length and unit direction of each."""
+    edges = []
+    for k in range(len(corners)):
+        a, b = corners[k], corners[(k + 1) % len(corners)]
+        v = b - a
+        edges.append({'from': MARKER_IDS[k], 'to': MARKER_IDS[(k + 1) % len(corners)], 'vector': v,
+                      'length': float(np.linalg.norm(v)), 'direction': v / np.linalg.norm(v)})
+    return edges
 
 
 def save_yaml(result, path, master_q=None):
     import yaml
     a, b, c = result['abc']
     out = {
-        'marker_centres_base': {int(i): [float(v) for v in p] for i, p in zip(MARKER_IDS, result['points'])},
+        'board': {
+            'frame': 'robot base, metres',
+            'corners': {int(i): [float(v) for v in p] for i, p in zip(MARKER_IDS, result['corners'])},
+            'edges': [{'from': int(e['from']), 'to': int(e['to']), 'length': e['length'],
+                       'vector': [float(v) for v in e['vector']],
+                       'direction': [float(v) for v in e['direction']]} for e in result['edges']],
+            'normal': [float(v) for v in result['normal']],
+            'note': 'corners = marker centres projected onto the fitted plane; normal points up, out of the board',
+        },
+        'marker_centres_base':{int(i): [float(v) for v in p] for i, p in zip(MARKER_IDS, result['points'])},
         'plane_normal_form': {'n': [float(v) for v in result['normal']], 'd': float(result['d']),
                               'equation': 'n . p + d = 0',
                               'method': 'least-squares combination of the 4 triple-plane normals'},
