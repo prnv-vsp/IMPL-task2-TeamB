@@ -5,14 +5,16 @@ DrawBot app of assignment 1 (Streamlit, same board view), without RoboDK.
 
 ## Start
 
-Double-click `EraseBot.desktop`. On the first start, right-click it and choose "Allow Launching".
-Or run from a terminal:
+Once after cloning, create the double-click launcher (it needs this checkout's absolute path):
 
 ```bash
-./start_erasebot.sh          # first start creates .venv and installs requirements.txt
+./install_launcher.sh        # -> EraseBot.desktop here + "EraseBot Studio" in the app menu
 ```
 
-The app opens at http://localhost:8501. Without hardware everything runs on fakes: a simulated camera that looks at a
+Then double-click `EraseBot.desktop` (if Ubuntu asks, right-click it and choose "Allow Launching"),
+or run `./start_erasebot.sh`. The first start creates `.venv` and installs `requirements.txt`.
+The server runs in the background (log: `logs/streamlit.log`) and the app opens at http://localhost:8501.
+Stop it with `./stop_erasebot.sh`. Without hardware everything runs on fakes: a simulated camera that looks at a
 simulated board, and a "UI demo" runner that plays the paths back. Ink drawn in Drawing mode with *Preview run* shows
 up in Erase mode, and *Preview run* there wipes it.
 
