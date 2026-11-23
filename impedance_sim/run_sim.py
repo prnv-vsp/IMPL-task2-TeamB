@@ -4,9 +4,9 @@
     python run_sim.py --mode hover        # float | hold | hover | wipe
     python run_sim.py --headless --plot   # fast, saves logs/sim_<mode>.png
     python run_sim.py --calib some_board.yaml   # any calibration file
+    python run_sim.py --ink               # scribble ink first; the pad wipes it off
 """
 import argparse
-import time
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +15,7 @@ import config as C
 from board import Board
 from control_loop import report, run
 from impedance import CartesianImpedance
-from sim_robot import MuJoCoRobot
+from sim_robot import MuJoCoRobot, viewer_tick
 from trajectory import board_plan, hold_plan, probe_plan
 
 LOG_DIR = Path(__file__).parent / "logs"
@@ -33,6 +33,7 @@ def main():
     p.add_argument("--seconds", type=float, default=5.0, help="float/hold duration")
     p.add_argument("--headless", action="store_true")
     p.add_argument("--plot", action="store_true")
+    p.add_argument("--ink", action="store_true", help="scribble ink in the wipe area first")
     a = p.parse_args()
 
     board = Board.load(a.calib)
@@ -47,26 +48,23 @@ def main():
         plan = board_plan(board, s0.ee_pos, s0.ee_rot, a.mode, push=a.force, speed_scale=a.speed_scale)
     print(f"mode {a.mode}: {len(plan.segments)} segments, {plan.duration:.1f} s, board from {a.calib}")
 
+    if a.ink:
+        robot.scribble()
+        ink0 = robot.ink_fraction()
+
     on_tick, viewer = None, None
     if not a.headless:
         import mujoco.viewer
         viewer = mujoco.viewer.launch_passive(robot.model, robot.data)
-        t_wall0 = time.perf_counter()
-
-        def on_tick(i):
-            if not viewer.is_running():
-                return False
-            if i % 16 == 0:
-                viewer.sync()
-                lag = robot.time() - (time.perf_counter() - t_wall0)
-                if lag > 0:
-                    time.sleep(lag)
+        on_tick = viewer_tick(robot, viewer)
 
     log, reason = run(robot, plan, ctrl, board, spring=(a.mode != "float"), on_tick=on_tick)
     if viewer is not None:
         viewer.close()
     print(f"result: {reason}")
     print(report(log, board, a.force if a.mode == "wipe" else None))
+    if a.ink:
+        print(f"ink in the wipe area: {ink0:.2%} -> {robot.ink_fraction():.2%}")
     if a.plot:
         plot(log, board, a.mode)
 

@@ -112,10 +112,13 @@ def probe_plan(pos, R, seconds, lift=0.05, speed=0.03):
 
 
 def board_plan(board: Board, start_pos, R_start, mode,
-               push=C.CONTACT_FORCE, u_range=C.WIPE_U, v_range=C.WIPE_V, speed_scale=1.0):
+               push=C.CONTACT_FORCE, u_range=C.WIPE_U, v_range=C.WIPE_V, speed_scale=1.0, pts=None):
     """mode 'hover': trace the zigzag HOVER_HEIGHT above the board, no contact.
-       mode 'wipe' : land gently, press `push` N, zigzag, unload, lift."""
-    pts = zigzag_uv(u_range, v_range, C.PAD_CONTACT_WIDTH, C.STRIPE_SPACING)
+       mode 'wipe' : land gently, press `push` N, zigzag, unload, lift.
+    pts: own pad-centre waypoints [(u, v), ...] (e.g. from the camera) instead of the zigzag
+    over u_range x v_range; the pad stays pressed between consecutive points."""
+    if pts is None:
+        pts = zigzag_uv(u_range, v_range, C.PAD_CONTACT_WIDTH, C.STRIPE_SPACING)
     B = board.to_base
     travel, wipe, vert = (C.TRAVEL_SPEED * speed_scale, C.WIPE_SPEED * speed_scale, 0.05 * speed_scale)
     plan = Plan(R_start, board.tool_rotation(R_start))

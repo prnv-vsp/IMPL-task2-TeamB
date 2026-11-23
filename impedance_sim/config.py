@@ -36,6 +36,23 @@ PAD_HALF = 0.0225                        # duster pad 45 x 45 mm (duster.stl), g
 PAD_CONTACT_WIDTH = 0.035                # MEASURE: width of the wiped trace (m)
 STRIPE_OVERLAP = 0.25                    # fraction each stripe overlaps the previous one
 
+# --- Wrist camera (sim): RealSense D435 colour stream on the Franka Hand ------
+CAM_RES = (1280, 720)                    # width, height (px)
+CAM_FOVY_DEG = 42.5                      # D435 colour, vertical (69.4 deg horizontal at 16:9)
+# Camera optical centre in the HAND frame (z = tool axis, x = across the fingers'
+# closing direction). It looks along the tool axis; image "up" is hand +x, so the
+# narrow 42.5 deg side faces the duster and the duster stays out of the picture.
+CAM_POS_IN_HAND = (0.08, 0.0, 0.02)      # MEASURE: from the real camera mount
+CAM_LOOK_HEIGHT = 0.55                   # camera above the board centre for a photo (m)
+ARUCO_SIZE = 0.05                        # black square of the board markers (m), DICT_4X4_50 ids 0-3
+BOARD_TEX_PX_PER_MM = 2.0                # resolution of the board texture in the sim
+
+# --- Ink in the sim (drawn on the board texture, wiped by the pad) -------------
+INK_WIDTH = 0.004                        # whiteboard marker line width (m)
+INK_RGB = (30, 30, 35)
+ERASE_MIN_FORCE = 2.0                    # N, pad must press at least this hard to wipe ink off
+ERASE_EVERY = 5                          # ticks between erase updates (5 ms; pad moves <= 0.5 mm)
+
 # --- Area to wipe, in the BOARD (drawing) frame -------------------------------
 # Drawing frame (both calibrations): origin = corner 0, x -> corner 1,
 # z = board normal (up, out of the board), y = z cross x (towards corner 3).

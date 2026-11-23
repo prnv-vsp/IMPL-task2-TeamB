@@ -25,6 +25,7 @@ config.py ──> impedance.py ────────────────�
 | `check_robot.py` | Pre-flight, **read only, never moves** |
 | `calibrate_manual.py` | Backup calibration: touch 4 corners with the pad (no camera) |
 | `run_sim.py` | Same modes in MuJoCo with a viewer |
+| `sim_camera.py`, `run_camera.py` | Sim wrist camera (D435 on the hand): photo + `K` + `T_base_camera`, ArUco check |
 | `tests/` | Laptop tests + a **fake pylibfranka** (MuJoCo underneath) to run the real-robot scripts without a robot |
 
 ## Board calibration: two options, same file format
@@ -112,6 +113,23 @@ git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmi
 cd mujoco_menagerie && git sparse-checkout set franka_fr3
 ```
 `calib/sim_board.yaml` = Yash's simulated marker layout (board on the robot's right, surface z = −10 mm).
+
+### Wrist camera (sim)
+```bash
+python run_camera.py              # drive to the photo pose, save logs/wrist_cam.png + .yaml
+python run_camera.py --headless --height 0.45
+python run_camera.py --wipe       # ink, photo, wipe, photo -> logs/wrist_cam_before/_after.png
+python run_sim.py --ink           # any mode with ink on the board, wiped off in the viewer
+```
+Ink lives in the board texture (`robot.draw_ink(lines_uv)`, `scribble()`, `clear_ink()`,
+`ink_fraction()`). The pad removes it under its `PAD_CONTACT_WIDTH` square wherever it presses
+harder than `ERASE_MIN_FORCE`. `ink_fraction` is ground truth from the sim, not from the camera.
+The sim board carries the real ArUco markers (DICT_4X4_50, ids 0–3, 50 mm) as a texture, so
+EraseBot's `rectify` works on the photo unchanged. The camera looks along the tool axis from
+`CAM_POS_IN_HAND` (**MEASURE** on the real mount); `look_pose()` puts it `CAM_LOOK_HEIGHT` above the
+board centre, image long side along the board. `K` comes from the D435 colour FOV (no distortion);
+`T_base_camera` is in the OpenCV convention. Needs `opencv-python` for the markers (without it the
+board shows plain black squares). On a headless Linux box set `MUJOCO_GL=egl`.
 
 ## Not verified without the robot
 - pylibfranka's array layouts: handled for every layout and **checked** (`check_robot.py`),
