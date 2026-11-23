@@ -249,6 +249,62 @@ def test_gripper_script_fake():
     assert "grasp 9.4 mm" in buf.getvalue() and "duster held" in buf.getvalue(), buf.getvalue()
 
 
+def test_wrist_camera_sees_markers():
+    """Drive to the photo pose; all 4 ArUco markers must be found where K and T_base_camera say."""
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        print("SKIP  test_wrist_camera_sees_markers (no OpenCV)")
+        return
+    from run_camera import photo_plan
+    from sim_camera import WristCamera, marker_check
+    from sim_robot import MuJoCoRobot
+    b = Board.load(C.SIM_BOARD_YAML)
+    robot = MuJoCoRobot(b)
+    cam = WristCamera(robot)
+    s0 = robot.read_state()
+    plan, _ = photo_plan(b, cam, s0, C.CAM_LOOK_HEIGHT)
+    _, reason = run(robot, plan, CartesianImpedance(s0.q), b)
+    assert reason == "done", reason
+    errors, _ = marker_check(cam.capture(), b)
+    assert sorted(errors) == [0, 1, 2, 3], errors
+    assert max(errors.values()) < 2.0, errors              # px
+    # ink on the board must show up in the photo, and go away when the ink does
+    dark = lambda img: int((img.min(axis=2) < 80).sum())   # noqa: E731
+    clean = dark(cam.capture().image)                      # markers only
+    robot.scribble()
+    inked = dark(cam.capture().image)
+    robot.clear_ink()
+    cleared = dark(cam.capture().image)
+    cam.close()
+    assert inked > clean + 5000, (clean, inked)
+    assert abs(cleared - clean) < 50, (clean, cleared)
+
+
+def test_wipe_removes_ink_only_where_pressed():
+    """Small wipe: the ink inside is gone, a line just past the pad's reach is untouched."""
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        print("SKIP  test_wipe_removes_ink_only_where_pressed (no OpenCV)")
+        return
+    from sim_robot import MuJoCoRobot
+    b = Board.load(C.SIM_BOARD_YAML)
+    robot = MuJoCoRobot(b)
+    U, V = (0.15, 0.25), (0.10, 0.16)
+    robot.scribble(u_range=U, v_range=V, inset=0.01)
+    outside = (U, (V[1] + 0.01, V[1] + 0.02))
+    robot.draw_ink([np.array([[U[0], V[1] + 0.015], [U[1], V[1] + 0.015]])])
+    before_in, before_out = robot.ink_fraction(U, V), robot.ink_fraction(*outside)
+    assert before_in > 0.05 and before_out > 0.1
+    s0 = robot.read_state()
+    plan = board_plan(b, s0.ee_pos, s0.ee_rot, "wipe", u_range=U, v_range=V)
+    _, reason = run(robot, plan, CartesianImpedance(s0.q), b)
+    assert reason == "done", reason
+    assert robot.ink_fraction(U, V) < 0.01 * before_in, robot.ink_fraction(U, V)
+    assert robot.ink_fraction(*outside) == before_out
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
