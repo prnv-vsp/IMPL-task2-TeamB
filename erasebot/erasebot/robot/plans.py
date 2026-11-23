@@ -127,6 +127,7 @@ class MotionSettings:
     depth: float = 0.005          # m: target below the surface while in contact (see above)
     press_s: float = 0.3          # s to ramp the push up and down, standing still
     min_move_s: float = 0.6       # s: short up/down and travel moves take at least this long
+    hover: float = 0.0            # m: dry run, the whole path this high above the board, no contact, no push
     # Tuned in the sim on IMPL (3 N): 71 s instead of 87 s, peak 17 N, 91 % contact. Faster landing (15-20 mm/s,
     # shorter settling) saved a few more seconds but gave 21-32 N peaks and a safety stop.
 
@@ -139,8 +140,10 @@ def strokes_plan(geometry: BoardGeometry, board, strokes: list[Stroke], start_po
 
     def B(xy, h):
         u, v = geometry.to_drawing(*xy)
-        return board.to_base(float(u), float(v), h)
+        return board.to_base(float(u), float(v), h + ms.hover)
 
+    if ms.hover > 0:                                    # dry run: same path, lifted, nothing pressed
+        ms = MotionSettings(**{**ms.__dict__, "push_n": 0.0, "depth": 0.0})
     plan = PathPlan(np.asarray(R_start, float), board.tool_rotation(np.asarray(R_start, float)))
     first = strokes[0].points[0]
     mt, d = ms.min_move_s, -ms.depth

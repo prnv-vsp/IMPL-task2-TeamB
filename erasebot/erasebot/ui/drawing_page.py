@@ -311,6 +311,7 @@ def pen_settings(ss, backend_name: str) -> JobSettings:
     return JobSettings(backend=backend_name, tool="pen", pen=ss.pen, force_n=float(ss.pen_force),
                        speed_mm_s=float(ss.pen_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip, extra={"station": station_settings(ss), "sim_speed": float(ss.sim_speed),
+                                                 "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
                                                  "sim_fps": int(ss.sim_fps), "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
@@ -327,7 +328,8 @@ def station_settings(ss) -> dict:
 def _actions(st, stroke_list: StrokeList):
     ss = st.session_state
     with st.container(border=True):
-        st.markdown("**Run**")
+        st.markdown("**Run**" + (f" · :orange[DRY RUN, {ss.dry_height_mm:g} mm above the board, no contact]"
+                                 if ss.dry_run else ""))
         c1, c2 = st.columns([1, 1.3], vertical_alignment="bottom")
         c1.button("Simulate", on_click=widgets.start_job, width="stretch",
                   args=(ss, stroke_list, pen_settings(ss, ss.sim_backend), "Drawing (simulation)"),

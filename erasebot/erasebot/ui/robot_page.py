@@ -75,6 +75,10 @@ def page(st):
         st.subheader("Robot")
         st.text_input("FR3 IP", key="robot_ip", help="Desk: FCI on, brakes open, Franka Hand set as end effector.")
         st.button("Check connection", on_click=_check, args=(ss,), width="stretch")
+        st.toggle("Dry run (no contact)", key="dry_run",
+                  help="Drawing and erasing drive the whole path this high above the board: nothing is touched, "
+                       "no tool needed. For trying a trajectory on the real robot first.")
+        st.number_input("Dry run height (mm)", 20.0, 200.0, step=10.0, key="dry_height_mm", disabled=not ss.dry_run)
         st.subheader("Simulate")
         st.radio("Simulate buttons run in", [k for k in services.BACKENDS if k != "real"], key="sim_backend",
                  format_func=services.BACKENDS.get, disabled=services.busy() is not None,

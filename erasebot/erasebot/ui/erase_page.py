@@ -89,6 +89,7 @@ def _erase_settings(ss, backend: str) -> JobSettings:
                        robot_ip=ss.robot_ip,
                        extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
                               "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
+                              "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
                               "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
@@ -183,6 +184,9 @@ def page(st):
                   disabled=after is None or not ss.get("erase_rest") or not rounds_left,
                   help="Plan a new path over the ink that is still there.")
         has_path = bool(path and path.strokes)
+        if ss.dry_run:
+            st.markdown(f":orange[DRY RUN: the eraser path {ss.dry_height_mm:g} mm above the board, no contact "
+                        "(Robot mode)]")
         e1, e2 = st.columns([1, 1.3], vertical_alignment="bottom")
         e1.button("3 · Simulate", on_click=widgets.start_job, disabled=not has_path, width="stretch",
                   args=(ss, path, _erase_settings(ss, ss.sim_backend), "Erase (simulation)"),

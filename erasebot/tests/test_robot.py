@@ -63,6 +63,14 @@ class PlanTests(unittest.TestCase):
         R_end = p(p.duration)[1]
         np.testing.assert_allclose(R_end, np.diag([1.0, -1.0, -1.0]), atol=1e-9)
 
+    def test_dry_run_stays_above_the_board(self):
+        ms = MotionSettings(push_n=3.0, speed=0.05, hover=0.05)
+        p = strokes_plan(self.g, FlatBoard(), self.strokes, [0.3, 0.0, 0.4], self.R0, ms)
+        for t in np.linspace(0, p.duration, 3000):
+            pos, _, f = p(t)
+            self.assertEqual(f, 0.0)
+            self.assertGreaterEqual(pos[2], 0.05 - 1e-9)
+
     def test_work_area(self):
         u, v = work_area_uv(self.g, self.strokes)
         self.assertAlmostEqual(u[0], 0.1)

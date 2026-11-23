@@ -51,11 +51,26 @@ def sim_robot_class():
     return MuJoCoRobot
 
 
+def realtime_kernel() -> bool:
+    import os
+    return "PREEMPT_RT" in os.uname().version
+
+
 def franka_robot_class():
     _path()
     try:
-        import pylibfranka  # noqa: F401
+        import pylibfranka
         from franka_robot import FrankaRobot
+        if not realtime_kernel() and not getattr(pylibfranka, "_erasebot_rt_patch", False):
+            # Pranav's FrankaRobot asks for RealtimeConfig.kEnforce, which refuses to start without a real-time
+            # kernel. On a laptop take kIgnore (like Yash): it runs, but the 1 kHz loop may break off with a
+            # communication error. The lab PC has the real-time kernel.
+            _Robot = pylibfranka.Robot
+
+            def _robot(ip, realtime_config=None, *args, **kw):
+                return _Robot(ip, pylibfranka.RealtimeConfig.kIgnore, *args, **kw)
+            pylibfranka.Robot = _robot
+            pylibfranka._erasebot_rt_patch = True
     except ImportError as exc:
         raise LinkError(f"pylibfranka is missing ({exc}). Install the version that matches the robot's "
                         "firmware (lab PC).") from exc

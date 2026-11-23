@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 
@@ -19,6 +21,7 @@ from ..contracts import Job, RunStatus
 from . import link
 from .plans import MotionSettings, strokes_plan, work_area_uv
 
+RUN_LOG = Path(__file__).resolve().parents[2] / "logs" / "robot_runs.log"
 CONTACT_HEIGHT = 0.001        # m: below this (and pushing) the tool counts as touching the board
 CONTACT_FORCE = 0.3           # N
 STATUS_EVERY = 20             # ticks (ms of robot time) between status updates
@@ -95,19 +98,25 @@ class ImpedanceRunner:
             board = link.board_for(job.board, self.backend)
             st = job.settings
             touch = st.extra.get("mode") == "touch"
+            dry = bool(st.extra.get("dry_run")) and not touch
             self.result = None
             tool = st.tool if touch else ("eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen")
             speed = float(st.extra.get("sim_speed", self.speed))
-            robot = self._robot(job, tool, board, config)
+            robot = self._robot(job, tool, board, config, dry)
             s0 = robot.read_state() if self.backend == "sim" else robot.read_once()
+            if self.backend == "real" and not link.realtime_kernel():
+                self._log("WARNING: no real-time kernel: the 1 kHz loop may break off (use the lab PC).")
             strokes = job.strokes.strokes
             ms = MotionSettings(push_n=st.force_n, speed=st.speed_mm_s / 1000, travel=st.travel_mm_s / 1000,
                                 lift=st.lift_mm / 1000, entry=config.ENTRY_HEIGHT,
                                 press_s=MotionSettings.press_s if tool == "pen" else config.PRESS_TIME,
-                                depth=0.005 if tool == "pen" else 0.002)
+                                depth=0.005 if tool == "pen" else 0.002,
+                                hover=float(st.extra.get("dry_height", 0.05)) if dry else 0.0)
             if self.backend == "real":
                 scale = config.REAL["speed_scale"]
                 ms.speed, ms.travel, ms.vertical = ms.speed * scale, ms.travel * scale, ms.vertical * scale
+            if self.backend == "real":
+                _preflight(board, s0, job, strokes if not touch else None, ms, config)
             if touch:
                 from .touch import TouchPlan
                 plan = TouchPlan(job.board, board, s0.ee_pos, s0.ee_rot,
@@ -128,6 +137,8 @@ class ImpedanceRunner:
                                           rot_gain_scale=config.REAL["rot_gain_scale"])
             self._log(f"touch calibration, {len(plan.targets)} points, {tool}, stop at "
                       f"{st.extra.get('touch_stop_n', 3.0)} N" if touch else
+                      f"DRY RUN {ms.hover * 1000:.0f} mm above the board, {len(strokes)} strokes, plan "
+                      f"{plan.duration:.1f} s, no contact" if dry else
                       f"{len(strokes)} strokes, plan {plan.duration:.1f} s, {tool}, {st.force_n:g} N")
             self._update(forces=[])
             self._update(message="running")
@@ -216,15 +227,29 @@ class ImpedanceRunner:
             state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
             self._update(state=state, progress=1.0 if state == "done" else self._status.progress,
                          tool_down=False, message=f"{reason} ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {reason}")
         except Exception as exc:                 # never leave the UI waiting on a dead thread
             self._update(state="error", tool_down=False, message=f"{type(exc).__name__}: {exc}")
+            self._write_log(job, f"error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
 
-    def _robot(self, job, tool, board, config):
+    def _write_log(self, job, text):
+        """Every job's outcome (and the traceback of an error) in logs/robot_runs.log, for later diagnosis."""
+        try:
+            RUN_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with open(RUN_LOG, "a") as f:
+                f.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {self.backend} '{job.name}'\n")
+                for line in self.status().log:
+                    f.write(f"  {line}\n")
+                f.write(text.rstrip() + "\n")
+        except OSError:
+            pass
+
+    def _robot(self, job, tool, board, config, dry=False):
         if self.backend == "sim":                 # the simulated arm starts at the home pose
             from . import home
             return link.sim_robot_class()(board, q0=home.q_rad(home.load()["q_deg"]))
         FrankaRobot = link.franka_robot_class()
-        if job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
+        if not dry and job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
             raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now'). "
                                "Pick and place comes next.")
         robot = FrankaRobot(job.settings.robot_ip)
@@ -234,6 +259,27 @@ class ImpedanceRunner:
             T[2, 3] = tip
             robot.robot.set_EE(np.asarray(T, float).reshape(-1, order="F").tolist())
         return robot
+
+
+def _preflight(board, s0, job, strokes, ms, config):
+    """Before anything moves on the real robot (as Pranav's run_real.py): refuse with a clear reason."""
+    from .plans import _rot_error
+    problems = []
+    h0 = board.height(s0.ee_pos)
+    if h0 < 0.03:
+        problems.append(f"the tool point is {h0 * 1000:.0f} mm above the board: guide the arm up to at least 30 mm")
+    if strokes:
+        x, y = strokes[0].points[0]
+        u, v = job.board.to_drawing(x, y)
+        entry = board.to_base(float(u), float(v), config.ENTRY_HEIGHT + ms.hover)
+        dist = float(np.linalg.norm(entry - s0.ee_pos))
+        if dist > 0.6:
+            problems.append(f"the first point is {dist * 100:.0f} cm away: guide the arm closer to the board (< 60 cm)")
+    tilt = float(np.degrees(np.linalg.norm(_rot_error(board.tool_rotation(s0.ee_rot), s0.ee_rot))))
+    if tilt > 45:
+        problems.append(f"the hand is {tilt:.0f}° from pointing at the board: turn it roughly downwards (< 45°)")
+    if problems:
+        raise RuntimeError("Not started: " + "; ".join(problems) + ".")
 
 
 class _Tap:
