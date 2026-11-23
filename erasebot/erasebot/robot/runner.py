@@ -25,7 +25,8 @@ RUN_LOG = Path(__file__).resolve().parents[2] / "logs" / "robot_runs.log"
 CONTACT_HEIGHT = 0.001        # m: below this (and pushing) the tool counts as touching the board
 CONTACT_FORCE = 0.3           # N
 STATUS_EVERY = 20             # ticks (ms of robot time) between status updates
-FORCE_HISTORY_S = 15.0        # seconds of force kept for the live plot
+FORCE_HISTORY_S = 15.0
+REAL_TRAVEL_MAX = 0.15        # m/s average for free moves on the real robot (run_square)        # seconds of force kept for the live plot
 VIEW_FPS = 10                 # sim only: default frame rate of the 3D view in the app
 VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
@@ -125,6 +126,9 @@ class ImpedanceRunner:
             if self.backend == "real":
                 scale = float(st.extra.get("real_speed_scale", 1.0))
                 ms.speed, ms.travel, ms.vertical = ms.speed * scale, ms.travel * scale, ms.vertical * scale
+                # like run_square on the FR3: free moves at most 0.15 m/s average (min-jerk peak ~0.28 m/s);
+                # 0.25 m/s peaked at ~0.47 m/s, right under the loop's 0.5 m/s safety stop
+                ms.travel = min(ms.travel, REAL_TRAVEL_MAX)
             if self.backend == "real":
                 _preflight(board, s0, job, strokes if not touch else None, ms, config)
             if touch:
