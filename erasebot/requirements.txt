@@ -7,3 +7,5 @@ numpy
 opencv-python-headless>=4.7
 pyyaml
 pyrealsense2
+mujoco
+matplotlib
