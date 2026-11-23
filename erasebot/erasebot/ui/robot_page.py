@@ -340,6 +340,15 @@ def _home_from_robot(ss):
     ss.msg = ("success", "The robot's current pose is the new home pose (config/robot_home.json).")
 
 
+def _go_home(ss):
+    from ..contracts import JobSettings
+    from ..drawing.strokes import StrokeList
+    from . import widgets
+    b = state.board(ss)
+    widgets.start_job(ss, StrokeList(b.width_mm, b.height_mm, None, []),
+                      JobSettings(backend="real", robot_ip=ss.robot_ip, extra={"mode": "home"}), "Go to home pose")
+
+
 def _home_reset(ss):
     from ..robot import home
     data = home.save(home.DEFAULT_DEG, "Franka ready pose (reset)")
@@ -362,6 +371,12 @@ def _home_card(st):
                   width="stretch", help="Guide the arm there (Desk, Programming mode), activate FCI, then click. "
                                         "Reads only, the robot does not move.")
         c3.button("Reset to ready pose", on_click=_home_reset, args=(ss,), width="stretch")
+        h1, h2 = st.columns([1.4, 1], vertical_alignment="bottom")
+        h1.checkbox("Path clear (it moves joint by joint, not in a straight line), hand on the stop", key="safe_home")
+        h2.button("Go to home pose", type="primary", on_click=_go_home, args=(ss,), width="stretch",
+                  disabled=not ss.get("safe_home"),
+                  help="Moves the robot to the saved home pose with its own joint controller, slowly "
+                       "(fastest joint 0.3 rad/s). Stop slows it down smoothly.")
         if data["q_deg"][3] > -30:
             st.warning(f"Joint 4 at {data['q_deg'][3]:.0f}°: the elbow is nearly straight. Cartesian moves can refuse "
                        "to start from there (singular pose). Teach a pose with the elbow clearly bent.")

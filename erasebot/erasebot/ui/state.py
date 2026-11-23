@@ -42,7 +42,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_m
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
         "approach_mm", "grip_tool", "dry_run", "dry_height_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s",
-        "rel_square_mm", "rel_square_speed", "safe_relative", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "rel_square_mm", "rel_square_speed", "safe_relative", "safe_home", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
         "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
         "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm", "stand_grasp_h_mm", "pen_grasp_below_mm",

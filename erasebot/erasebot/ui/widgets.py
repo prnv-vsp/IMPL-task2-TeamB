@@ -37,7 +37,7 @@ def _reach(board: BoardGeometry):
 def start_job(ss, strokes: StrokeList, settings: JobSettings, name: str) -> None:
     """Button callback: hand a job to the runner of the chosen backend. Result goes to ss.msg."""
     board = state.board(ss)
-    if not strokes.strokes and settings.extra.get("mode") not in ("touch", "relative_square"):
+    if not strokes.strokes and settings.extra.get("mode") not in ("touch", "relative_square", "home"):
         ss.msg = ("warning", "Nothing to run: no strokes.")
         return
     busy = services.busy()

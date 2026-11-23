@@ -97,6 +97,8 @@ class ImpedanceRunner:
     def _run(self, job: Job):
         if job.settings.extra.get("mode") == "relative_square":
             return self._run_relative(job)
+        if job.settings.extra.get("mode") == "home":
+            return self._run_home(job)
         t_wall = time.time()
         try:
             config, Board, Safety, run, report, CartesianImpedance = link.core()
@@ -346,6 +348,65 @@ class ImpedanceRunner:
         except Exception as exc:
             self._update(state="error", message=f"{type(exc).__name__}: {exc}")
             self._write_log(job, f"error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+
+    def _run_home(self, job: Job):
+        """Go to the home pose (config/robot_home.json) with the robot's own joint position controller."""
+        t_wall = time.time()
+        try:
+            from . import home
+            from .joint_move import MinJerkPath, check, duration
+            from .pose import errors_text, recover_if_needed
+            st = job.settings
+            self._update(message="connecting to the robot (FCI)")
+            link.franka_robot_class()                         # pylibfranka + the no-RT-kernel fallback
+            import pylibfranka as plf
+            robot = plf.Robot(st.robot_ip, plf.RealtimeConfig.kEnforce if link.realtime_kernel()
+                              else plf.RealtimeConfig.kIgnore)
+            robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
+                                         [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
+            robot.set_joint_impedance([3000.0, 3000.0, 3000.0, 2500.0, 2500.0, 2000.0, 2000.0])
+            recover_if_needed(robot, self._log)
+            q0 = np.asarray(robot.read_once().q, float)
+            target = home.load()
+            q1 = home.q_rad(target["q_deg"])
+            problems = check(q0, q1, home.LIMITS_DEG)
+            if problems:
+                raise RuntimeError("Not started: " + "; ".join(problems) + ".")
+            T = duration(q0, q1)
+            path = MinJerkPath(q0, q1, T)
+            self._log(f"home pose {np.round(target['q_deg'], 1).tolist()} ({target['source']}), "
+                      f"largest joint change {np.degrees(np.max(np.abs(q1 - q0))):.0f}°, {T:.1f} s")
+            self._update(message="moving to the home pose", forces=[])
+            ctrl = robot.start_joint_position_control(plf.ControllerMode.JointImpedance)
+            t = 0.0
+            while True:
+                state, period = ctrl.readOnce()
+                dt = period.to_sec()
+                t += dt
+                if self._stop.is_set():
+                    path.stop(t)
+                q, finished = path.step(t, dt)
+                cmd = plf.JointPositions(q.tolist())
+                cmd.motion_finished = finished
+                ctrl.writeOnce(cmd)
+                if int(t * 1000) % 50 == 0:
+                    self._update(progress=path.progress, message="moving to the home pose"
+                                 + (" (stopping)" if path.t_stop is not None else ""))
+                if finished:
+                    break
+            reason = "done" if path.progress >= 1.0 else "stopped by the user"
+            state = "done" if reason == "done" else "stopped"
+            self._update(state=state, progress=path.progress, message=f"{reason} ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {reason}")
+        except Exception as exc:
+            why = ""
+            try:
+                why = errors_text(robot.read_once().last_motion_errors)     # noqa: F821 (robot may not exist)
+            except Exception:
+                pass
+            msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
+            self._update(state="error", message=msg)
+            self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
 
     def _write_log(self, job, text):
         """Every job's outcome (and the traceback of an error) in logs/robot_runs.log, for later diagnosis."""
