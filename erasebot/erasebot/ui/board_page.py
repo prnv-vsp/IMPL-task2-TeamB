@@ -289,6 +289,8 @@ def _touch_settings(ss, backend):
     return JobSettings(backend=backend, tool="pen", pen=ss.pen, robot_ip=ss.robot_ip,
                        extra={"mode": "touch", "touch_speed": float(ss.touch_speed_mm) / 1000,
                               "touch_contact_n": float(ss.touch_contact_n), "touch_stop_n": float(ss.touch_stop_n),
+                              "real_gain_scale": float(ss.real_gain_scale), "real_ki": float(ss.real_ki),
+                              "real_speed_scale": float(ss.real_speed_scale),
                               "station": station_settings(ss), "sim_speed": float(ss.sim_speed),
                               "sim_fps": int(ss.sim_fps), "sim_view": ss.sim_display in ("app", "both"),
                               "sim_window": ss.sim_display in ("window", "both")})

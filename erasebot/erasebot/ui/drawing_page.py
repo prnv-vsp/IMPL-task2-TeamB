@@ -312,6 +312,8 @@ def pen_settings(ss, backend_name: str) -> JobSettings:
                        speed_mm_s=float(ss.pen_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip, extra={"station": station_settings(ss), "sim_speed": float(ss.sim_speed),
                                                  "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
+                              "real_gain_scale": float(ss.real_gain_scale), "real_ki": float(ss.real_ki),
+                              "real_speed_scale": float(ss.real_speed_scale),
                                                  "sim_fps": int(ss.sim_fps), "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 

@@ -79,6 +79,14 @@ def page(st):
                   help="Drawing and erasing drive the whole path this high above the board: nothing is touched, "
                        "no tool needed. For trying a trajectory on the real robot first.")
         st.number_input("Dry run height (mm)", 20.0, 200.0, step=10.0, key="dry_height_mm", disabled=not ss.dry_run)
+        with st.expander("Real robot controller (bring-up)"):
+            st.caption("Pranav's careful start: half stiffness, no integral, half speed. Joint friction then holds "
+                       "the arm cm away from its target. Raise step by step (README: 1.0 and 1500 in the end).")
+            st.slider("Stiffness scale", 0.2, 1.5, step=0.1, key="real_gain_scale",
+                      help="x K_TRANS (800/800/400 N/m). Higher follows the target closer.")
+            st.select_slider("Integral gain", [0.0, 500.0, 1000.0, 1500.0, 2000.0], key="real_ki",
+                             help="Pulls out the friction offset over time (sim: 1500 -> 1.5 mm mean error).")
+            st.slider("Speed scale", 0.1, 1.0, step=0.1, key="real_speed_scale")
         st.subheader("Simulate")
         st.radio("Simulate buttons run in", [k for k in services.BACKENDS if k != "real"], key="sim_backend",
                  format_func=services.BACKENDS.get, disabled=services.busy() is not None,

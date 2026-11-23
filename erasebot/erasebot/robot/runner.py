@@ -113,7 +113,7 @@ class ImpedanceRunner:
                                 depth=0.005 if tool == "pen" else 0.002,
                                 hover=float(st.extra.get("dry_height", 0.05)) if dry else 0.0)
             if self.backend == "real":
-                scale = config.REAL["speed_scale"]
+                scale = float(st.extra.get("real_speed_scale", config.REAL["speed_scale"]))
                 ms.speed, ms.travel, ms.vertical = ms.speed * scale, ms.travel * scale, ms.vertical * scale
             if self.backend == "real":
                 _preflight(board, s0, job, strokes if not touch else None, ms, config)
@@ -133,8 +133,10 @@ class ImpedanceRunner:
             if self.backend == "sim":
                 ctrl = CartesianImpedance(s0.q, gain_scale=1.0, ki=config.KI_TRANS)
             else:
-                ctrl = CartesianImpedance(s0.q, gain_scale=config.REAL["gain_scale"], ki=config.REAL["ki"],
-                                          rot_gain_scale=config.REAL["rot_gain_scale"])
+                gain = float(st.extra.get("real_gain_scale", config.REAL["gain_scale"]))
+                ki = float(st.extra.get("real_ki", config.REAL["ki"]))
+                ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=config.REAL["rot_gain_scale"])
+                self._log(f"real robot: stiffness x{gain:g}, integral {ki:g}, speed x{ms.speed / (st.speed_mm_s / 1000):g}")
             self._log(f"touch calibration, {len(plan.targets)} points, {tool}, stop at "
                       f"{st.extra.get('touch_stop_n', 3.0)} N" if touch else
                       f"DRY RUN {ms.hover * 1000:.0f} mm above the board, {len(strokes)} strokes, plan "
@@ -222,6 +224,11 @@ class ImpedanceRunner:
                 reason = "stopped by the user"
             push = st.force_n if tool == "eraser" else None
             summary = report(log, board, push) if len(log["t"]) else "no samples"
+            if self.backend == "real" and hasattr(robot, "success_rate"):
+                sr = robot.success_rate()
+                if sr is not None:
+                    summary += (f"\nlibfranka control_command_success_rate {sr:.3f}"
+                                + ("  <-- below 0.95: the loop is too slow / jittery" if sr < 0.95 else ""))
             for line in summary.splitlines():
                 self._log(line)
             state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
