@@ -277,6 +277,14 @@ class ImpedanceRunner:
         if not dry and job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
             raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now'). "
                                "Pick and place comes next.")
+        if tool == "eraser" and not dry:
+            from .gripper_link import status as gripper_status
+            g = gripper_status(job.settings.robot_ip)
+            self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']}")
+            if not g["ok"]:
+                raise RuntimeError(f"The eraser is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']} "
+                                   f"(expected {g['expected_mm']:.1f} ± {g['tol_mm']:.0f} mm). Put the handle in the "
+                                   "V of the fingers and Grasp (Station mode).")
         robot = FrankaRobot(job.settings.robot_ip)
         from .pose import recover_if_needed
         recover_if_needed(robot.robot, self._log)

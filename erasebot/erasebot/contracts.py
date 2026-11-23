@@ -73,7 +73,7 @@ class JobSettings:
     backend: str = "fake"                   # "fake", "sim" (MuJoCo), "real" (FR3)
     tool: str = "pen"                       # "pen" or "eraser"
     pen: str | None = None                  # pen id for drawing
-    force_n: float = 3.0                    # push along the board normal while in contact
+    force_n: float = 1.0                    # push along the board normal while in contact (bring-up: ~1 N)
     speed_mm_s: float = 50.0                # in contact
     travel_mm_s: float = 150.0              # tool up
     lift_mm: float = 20.0                   # tool height between strokes

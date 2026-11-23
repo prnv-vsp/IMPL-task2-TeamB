@@ -17,9 +17,9 @@ DEFAULTS = {
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
     "fill_on": False, "svg_key": None, "place": None, "aspect": 1.0, "last_nonce": None,
     # pen motion (Robot mode)
-    "pen_force": 3.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
+    "pen_force": 1.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
     # erasing (Erase mode)
-    "eraser_mm": 35.0, "erase_force": 10.0, "erase_speed": 80.0, "px_per_mm": 2.0,
+    "eraser_mm": 35.0, "erase_force": 1.0, "erase_speed": 80.0, "px_per_mm": 2.0,
     "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
     "detector_name": "zhenghao", "compressor_name": "zhenghao", "planner_name": "zhenghao rows",
     # station (Station mode)

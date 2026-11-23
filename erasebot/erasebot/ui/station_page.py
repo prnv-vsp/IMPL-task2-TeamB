@@ -50,6 +50,17 @@ def slot_problems(ss) -> list[str]:
 
 
 # ---------- actions ----------
+def _gripper(ss, what):
+    from ..robot import gripper_link
+    try:
+        ss.gripper_state = (gripper_link.status(ss.robot_ip) if what == "status"
+                            else gripper_link.action(ss.robot_ip, what, float(ss.grasp_force)))
+        if what == "grasp" and ss.gripper_state["ok"]:
+            ss.held_tool = "eraser"
+    except Exception as exc:
+        ss.msg = ("error", f"Gripper: {exc}. Robot reachable, FCI on?")
+
+
 def _needs_robot(ss, what="This"):
     ss.msg = ("info", f"{what} needs the robot backend (pylibfranka): comes with the pick-and-place port.")
 
@@ -166,6 +177,19 @@ def page(st):
         if ss.get("eraser_pose"):
             x, y, z, _ = ss.eraser_pose
             st.caption(f"Last seen at x {x:.3f}, y {y:.3f}, z {z:.3f} m. Located again before each pick.")
+        st.markdown("**Gripper (Franka Hand)**")
+        g1, g2, g3, g4 = st.columns(4)
+        for col, what in zip((g1, g2, g3), ("home", "open", "grasp")):
+            col.button(what.capitalize(), on_click=_gripper, args=(ss, what), width="stretch", key=f"grip_{what}",
+                       help={"home": "After power-on: open fully and close once (calibrates the width).",
+                             "open": "Open to 40 mm: put the handle in the V of the fingers.",
+                             "grasp": "Close on the handle at the expected width and force."}[what])
+        g4.button("Status", on_click=_gripper, args=(ss, "status"), width="stretch", key="grip_status")
+        gs = ss.get("gripper_state")
+        if gs:
+            (st.success if gs["ok"] else st.warning)(
+                f"{gs['width_mm']:.1f} mm, grasped {gs['grasped']} (expected {gs['expected_mm']:.1f} ± "
+                f"{gs['tol_mm']:.0f} mm)" + ("" if gs["ok"] else ": the tool is not in the V of the fingers"))
         st.markdown("**Test**")
         c1, c2, c3 = st.columns(3)
         c1.button("Pick pen", on_click=_needs_robot, args=(ss, "Picking"), width="stretch")

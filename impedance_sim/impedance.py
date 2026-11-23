@@ -63,7 +63,8 @@ class CartesianImpedance:
         tau = J.T @ wrench
 
         # Nullspace: keep the elbow near q_ns without disturbing the TCP.
-        N = np.eye(7) - J.T @ np.linalg.pinv(J).T
+        # pinv(J).T == solve(J J^T, J) for a full-rank J, but ~3x cheaper per 1 ms tick (Yash's handoff)
+        N = np.eye(7) - J.T @ np.linalg.solve(J @ J.T + 1e-8 * np.eye(6), J)
         tau += N @ (self.k_ns * (self.q_ns - s.q) - 2 * np.sqrt(self.k_ns) * s.dq)
 
         return self._limit(tau + s.tau_comp)

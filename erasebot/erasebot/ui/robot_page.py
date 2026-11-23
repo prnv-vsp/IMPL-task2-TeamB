@@ -9,11 +9,45 @@ from . import state, widgets
 
 
 def _check(ss):
+    """Read-only: libraries, this PC's real-time setup and governor, the robot's mode (Reflex + why), the gripper."""
+    from ..robot import system
+    from ..robot.pose import MONITOR, connect, errors_text, mode_name
+    lines, problems = [], []
     try:
         services.runner("real", state.board(ss))
-        ss.msg = ("success", f"FR3 at {ss.robot_ip} is ready.")
     except services.NotAvailable as exc:
         ss.msg = ("warning", str(exc))
+        return
+    facts, warnings = system.report()
+    lines.append("PC: " + ", ".join(facts))
+    problems += warnings
+    if services.busy() == "real":
+        ss.msg = ("info", "A job runs on the robot. " + " ".join(lines))
+        return
+    was = MONITOR.running
+    MONITOR.stop()                                       # one FCI client at a time
+    try:
+        robot, gripper = connect(ss.robot_ip)
+        s = robot.read_once()
+        mode = mode_name(s)
+        lines.append(f"robot {ss.robot_ip}: mode {mode}")
+        if mode == "Reflex":
+            problems.append(f"Robot in Reflex: {errors_text(s.last_motion_errors) or 'no reason given'} "
+                            "(a job recovers it first, or click Recover robot).")
+        q4 = float(s.q[3]) * 57.2958
+        if q4 > -30:
+            problems.append(f"Elbow nearly straight (joint 4 at {q4:.0f}°): Cartesian moves may refuse to start "
+                            "(singular pose). Bend the elbow.")
+        if gripper is not None:
+            g = gripper.read_once()
+            lines.append(f"gripper {g.width * 1000:.1f} mm, grasped {g.is_grasped}")
+        del robot
+    except Exception as exc:
+        problems.append(f"Robot not reachable: {exc}. FCI on (Desk: Execution, Activate FCI), cable in C2?")
+    if was:
+        MONITOR.start(ss.robot_ip)
+    text = "  \n".join(lines + [f"⚠ {p}" for p in problems])
+    ss.msg = ("warning" if problems else "success", text)
 
 
 def _load_setup(ss):
@@ -287,5 +321,8 @@ def _home_card(st):
                   width="stretch", help="Guide the arm there (Desk, Programming mode), activate FCI, then click. "
                                         "Reads only, the robot does not move.")
         c3.button("Reset to ready pose", on_click=_home_reset, args=(ss,), width="stretch")
+        if data["q_deg"][3] > -30:
+            st.warning(f"Joint 4 at {data['q_deg'][3]:.0f}°: the elbow is nearly straight. Cartesian moves can refuse "
+                       "to start from there (singular pose). Teach a pose with the elbow clearly bent.")
         st.caption(f"Saved: {_home_text(data['q_deg'])} · from {data['source']}"
                    + (f", {data['stamp']}" if data.get("stamp") else ""))

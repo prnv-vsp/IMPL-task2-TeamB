@@ -170,6 +170,15 @@ def page(st):
                 st.caption(f"Marker 0 at x {o[0]:.3f}, y {o[1]:.3f}, z {o[2]:.3f} m (robot base). "
                            f"Board normal {n[0]:+.3f}, {n[1]:+.3f}, {n[2]:+.3f}.")
                 st.button("Remove calibration", on_click=_forget_calibration, args=(ss,), width="stretch")
+                st.markdown("**Check it** · dry run of a 100 mm square 50 mm above the board")
+                st.caption("Nothing is touched. Measure the tool height with a ruler at the 4 corners: "
+                           "50 mm everywhere means the calibration is right.")
+                k1, k2 = st.columns([1, 1.3], vertical_alignment="bottom")
+                k1.button("Simulate check", on_click=_check_square, args=(ss, False), width="stretch")
+                with k2:
+                    st.checkbox("Area clear, hand on the stop", key="safe_check")
+                    st.button("Check on the robot", on_click=_check_square, args=(ss, True), type="primary",
+                              width="stretch", disabled=not ss.get("safe_check"))
             else:
                 st.info("Not calibrated. The robot needs a calibration before it can draw or erase; "
                         "the UI demo works without.")
@@ -426,3 +435,46 @@ def _touch_card(st, board):
                            f"{tc['tilt_to_camera_plane_deg']:.2f}° against the camera plane.")
                 c2.button("Undo", on_click=_touch_undo, args=(ss,), width="stretch", key="touch_undo")
     widgets.run_panel(st, on_finish=_touch_finished(ss))
+
+
+# ---------- calibration check: a square above the board (Yash's handoff, item 6) ----------
+CHECK_SQUARE_MM = 100.0
+CHECK_HEIGHT_MM = 50.0
+
+
+def check_square(board) -> list[tuple[float, float]]:
+    """A closed 100 mm square around the board centre, moved towards the robot if the centre is out of reach."""
+    import numpy as np
+    from ..board import reach_circle, unreachable
+    c = np.array([board.width_mm / 2, board.height_mm / 2])
+    rc = reach_circle(board)
+    h = CHECK_SQUARE_MM / 2
+    corners = lambda c: [(c[0] - h, c[1] - h), (c[0] + h, c[1] - h), (c[0] + h, c[1] + h), (c[0] - h, c[1] + h)]  # noqa: E731
+    if rc is not None:
+        target = np.array(rc[:2])
+        for _ in range(60):                               # step towards the robot until all corners are reachable
+            if not any(unreachable(board, *p) for p in corners(c)):
+                break
+            d = target - c
+            c = c + d / (np.linalg.norm(d) or 1) * 10.0
+    pts = corners(c)
+    return pts + [pts[0]]
+
+
+def _check_square(ss, real: bool):
+    from ..contracts import JobSettings
+    from ..drawing.strokes import Stroke, StrokeList
+    from .drawing_page import station_settings
+    from . import widgets
+    backend = "real" if real else ss.sim_backend
+    board = state.board(ss)
+    settings = JobSettings(backend=backend, tool="pen", pen=ss.pen, force_n=0.0, speed_mm_s=float(ss.pen_speed),
+                           travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm), robot_ip=ss.robot_ip,
+                           extra={"dry_run": True, "dry_height": CHECK_HEIGHT_MM / 1000, "station": station_settings(ss),
+                                  "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
+                                  "sim_view": ss.sim_display in ("app", "both"),
+                                  "sim_window": ss.sim_display in ("window", "both"),
+                                  "real_gain_scale": float(ss.real_gain_scale), "real_ki": float(ss.real_ki),
+                                  "real_speed_scale": float(ss.real_speed_scale)})
+    square = StrokeList(board.width_mm, board.height_mm, None, [Stroke(points=check_square(board), tool="pen")])
+    widgets.start_job(ss, square, settings, "Calibration check" + (" (robot)" if real else " (simulation)"))

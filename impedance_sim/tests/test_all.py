@@ -298,7 +298,7 @@ def test_wipe_removes_ink_only_where_pressed():
     before_in, before_out = robot.ink_fraction(U, V), robot.ink_fraction(*outside)
     assert before_in > 0.05 and before_out > 0.1
     s0 = robot.read_state()
-    plan = board_plan(b, s0.ee_pos, s0.ee_rot, "wipe", u_range=U, v_range=V)
+    plan = board_plan(b, s0.ee_pos, s0.ee_rot, "wipe", push=10.0, u_range=U, v_range=V)   # sim wipes ink > 2 N; default is 1 N now
     _, reason = run(robot, plan, CartesianImpedance(s0.q), b)
     assert reason == "done", reason
     assert robot.ink_fraction(U, V) < 0.01 * before_in, robot.ink_fraction(U, V)

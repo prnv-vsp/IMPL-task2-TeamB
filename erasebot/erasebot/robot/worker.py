@@ -165,8 +165,13 @@ def main():
                 runner.stop()
         runner.stop()                                  # the UI went away: end the motion cleanly
 
+    from erasebot.robot import system
+    core = system.pick_core(job.settings.extra.get("cpu_core"))
+    pinned = system.pin(core)                          # Yash: E-core + powersave governor -> loop too slow
+    facts, warnings = system.report(core)
     runner._status = RunStatus(state="running", message="connecting to the robot",
-                               log=[f"start {job.name}", f"robot process: {_realtime()}"])
+                               log=[f"start {job.name}", f"robot process: {_realtime()}, {pinned}",
+                                    "PC: " + ", ".join(facts)] + [f"WARNING: {w}" for w in warnings])
     threading.Thread(target=reporter, daemon=True).start()
     threading.Thread(target=listen, daemon=True).start()
     runner._run(job)                                   # the 1 kHz loop, in this process's main thread
