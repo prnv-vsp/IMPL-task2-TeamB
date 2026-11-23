@@ -1,0 +1,8 @@
+streamlit==1.66.1
+svgpathtools==1.8.0
+shapely==2.1.2
+webcolors==25.10.0
+defusedxml==0.7.1
+numpy
+opencv-python-headless>=4.7
+pyyaml

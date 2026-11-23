@@ -1,0 +1,85 @@
+"""Session state shared by all modes: defaults, values that survive mode switches, the log, the board."""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from ..board import BoardGeometry
+from ..drawing.strokes import DEFAULT_PEN
+
+DEFAULTS = {
+    # board (Board mode)
+    "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0,
+    "calib_T": None, "calib_source": None, "calib_warnings": [],
+    # drawing (Drawing mode)
+    "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
+    "fill_on": False, "svg_key": None, "place": None, "aspect": 1.0, "last_nonce": None,
+    # pen motion (Robot mode)
+    "pen_force": 3.0, "pen_speed": 50.0, "travel_speed": 150.0, "lift_mm": 20.0,
+    # erasing (Erase mode)
+    "eraser_mm": 35.0, "erase_force": 10.0, "erase_speed": 80.0, "px_per_mm": 2.0,
+    "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
+    "detector_name": "fake", "compressor_name": "fake", "planner_name": "fake",
+    # station (Station mode)
+    "held_tool": "none", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
+    "slot_1": DEFAULT_PEN, "slot_2": "empty", "slot_3": "empty", "slot_4": "empty",
+    "pen_marker_id": 4, "pen_marker_mm": 11.0, "eraser_marker_id": 5, "eraser_marker_mm": 16.0,
+    "stand_points": None, "stand_source": None,
+    # robot (Robot mode)
+    "sim_backend": "fake", "robot_ip": "172.16.0.2", "camera_source": "fake",
+    "log": [], "msg": None,
+}
+
+# Widget keys whose values must survive a mode switch (Streamlit drops a widget's value when it is not drawn).
+KEEP = ("board_w", "board_h", "margin", "marker_mm", "spacing", "optimize", "pen", "keep_colors", "view",
+        "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
+        "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
+        "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
+        "approach_mm", "sim_backend", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
+        "eraser_marker_id", "eraser_marker_mm", "detector_name", "compressor_name", "planner_name", "live_cam")
+
+# Saved in the setup file.
+SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_source", "spacing", "optimize",
+                "pen", "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force",
+                "erase_speed", "px_per_mm", "max_rounds", "adapter_mm", "grasp_force", "grasp_speed", "approach_mm",
+                "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
+                "eraser_marker_id", "eraser_marker_mm", "stand_points", "stand_source", "sim_backend", "robot_ip", "camera_source")
+
+
+def init(ss) -> None:
+    for k, v in DEFAULTS.items():
+        ss.setdefault(k, list(v) if isinstance(v, list) else v)
+    for k in [k for k in ss.keys() if k in KEEP]:
+        ss[k] = ss[k]
+
+
+def log(ss, msg: str) -> None:
+    ss.log.insert(0, f"{time.strftime('%H:%M:%S')}  {msg}")
+    del ss.log[300:]
+
+
+def board(ss) -> BoardGeometry:
+    T = None if ss.get("calib_T") is None else np.asarray(ss.calib_T, float)
+    return BoardGeometry(width_mm=float(ss.board_w), height_mm=float(ss.board_h), margin_mm=float(ss.margin),
+                         marker_size_mm=float(ss.marker_mm), T_base_drawing=T,
+                         source=ss.get("calib_source") or "size entered by hand",
+                         warnings=list(ss.get("calib_warnings") or []))
+
+
+def set_board(ss, geometry: BoardGeometry) -> None:
+    ss.board_w, ss.board_h = geometry.width_mm, geometry.height_mm
+    ss.marker_mm = geometry.marker_size_mm
+    ss.calib_T = None if geometry.T_base_drawing is None else np.asarray(geometry.T_base_drawing).tolist()
+    ss.calib_source = geometry.source
+    ss.calib_warnings = list(geometry.warnings)
+
+
+def message(st) -> None:
+    """The result of the last button action, shown once at the top of the page."""
+    msg = st.session_state.get("msg")
+    if msg:
+        kind, text = msg
+        {"success": st.success, "warning": st.warning, "info": st.info}.get(kind, st.error)(text)
+        st.session_state.msg = None
