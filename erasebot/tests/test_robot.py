@@ -1,4 +1,6 @@
 """Robot side: the stroke plan (pure), and one short run in the MuJoCo simulation (skipped without MuJoCo)."""
+import os
+os.environ.setdefault("ERASEBOT_NO_ROBOT", "1")      # tests never start a job on the real robot
 import time
 import unittest
 

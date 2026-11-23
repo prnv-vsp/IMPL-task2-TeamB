@@ -8,8 +8,11 @@ runner are shared by all browser tabs: there is only one robot.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
+
+import numpy as np
 
 from .board import BoardGeometry
 from .contracts import Camera, CameraFrame, ErasePlanner, GridCompressor, InkDetector, Runner
@@ -120,9 +123,35 @@ def _fake_planner():
     return FakePlanner()
 
 
-DETECTORS = {"fake": _fake_detector}          # Wu: add "wu" here
-COMPRESSORS = {"fake": _fake_compressor}      # Wu: add "wu" here
-PLANNERS = {"fake": _fake_planner}            # Kai: add "kai" here
+def _zhenghao_detector():
+    from .vision.ink_grid import DarkInkDetector
+    return DarkInkDetector()
+
+
+def _zhenghao_compressor():
+    from .vision.ink_grid import BoxGridCompressor
+    return BoxGridCompressor()
+
+
+class _RowSweepPlanner:
+    """Zhenghao's row_sweeps as an ErasePlanner: one straight wipe per grid row that has ink, through its
+    first to last occupied cell, rows alternating direction."""
+
+    def plan(self, grid, board, eraser_width_mm, selection=None):
+        from .drawing.strokes import Stroke, StrokeList
+        from .vision.ink_grid import row_sweeps
+        occ = grid.occupied if selection is None else grid.occupied & selection.astype(bool)
+        strokes = [Stroke(points=[tuple(map(float, a)), tuple(map(float, b))] if not np.allclose(a, b)
+                          else [tuple(map(float, a)), (float(a[0]) + 0.01, float(a[1]))],
+                          tool="eraser", source=f"erase.{i}")
+                   for i, (a, b) in enumerate(row_sweeps(grid, occ))]
+        return StrokeList(board.width_mm, board.height_mm, None, strokes)
+
+
+# name -> factory. The first one is the default.
+DETECTORS = {"zhenghao": _zhenghao_detector, "fake": _fake_detector}
+COMPRESSORS = {"zhenghao": _zhenghao_compressor, "fake": _fake_compressor}
+PLANNERS = {"zhenghao rows": _RowSweepPlanner, "fake": _fake_planner}     # Kai: add his planner here
 
 
 def detector(name: str = "fake") -> InkDetector:
@@ -149,6 +178,8 @@ def runner(backend: str, board: BoardGeometry) -> Runner:
             if "fake" not in _runners:
                 _runners["fake"] = FakeRunner(w)
             return _runners["fake"]
+        if backend == "real" and os.environ.get("ERASEBOT_NO_ROBOT"):
+            raise NotAvailable("The real robot is locked (ERASEBOT_NO_ROBOT is set, e.g. while the tests run).")
         if backend in ("sim", "real"):
             from .robot import link
             from .robot.runner import ImpedanceRunner

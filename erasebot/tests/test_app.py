@@ -1,4 +1,6 @@
 """The whole UI with the fakes: every mode renders, and the erase flow runs end to end."""
+import os
+os.environ.setdefault("ERASEBOT_NO_ROBOT", "1")      # tests never start a job on the real robot
 import time
 import unittest
 from pathlib import Path

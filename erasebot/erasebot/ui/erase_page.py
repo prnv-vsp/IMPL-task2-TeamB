@@ -119,9 +119,13 @@ def _sidebar(st):
             st.number_input("Board raster (px/mm)", 0.5, 5.0, step=0.5, key="px_per_mm",
                             help="Resolution of the rectified board image.")
             c1, c2, c3 = st.columns(3)
-            c1.selectbox("Ink", list(services.DETECTORS), key="detector_name", help="Ink detector (Wu).")
-            c2.selectbox("Grid", list(services.COMPRESSORS), key="compressor_name", help="Grid compression (Wu).")
-            c3.selectbox("Planner", list(services.PLANNERS), key="planner_name", help="Eraser path (Kai).")
+            c1.selectbox("Ink", list(services.DETECTORS), key="detector_name",
+                         help="Ink detector. zhenghao: dark against the local board brightness (Zhenghao).")
+            c2.selectbox("Grid", list(services.COMPRESSORS), key="compressor_name",
+                         help="Grid compression. zhenghao: the ink's bounding box tiled with eraser cells "
+                              "(eraser width - 2 x 5 mm margin).")
+            c3.selectbox("Planner", list(services.PLANNERS), key="planner_name",
+                         help="Eraser path. zhenghao rows: one wipe per row with ink (until Kai's planner is in).")
 
 
 def _camera_card(st, board):

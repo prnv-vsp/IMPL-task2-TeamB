@@ -55,11 +55,31 @@ def plan(analysis: Analysis, board: BoardGeometry, planner: ErasePlanner, eraser
     return path
 
 
+def occupancy_on(grid: InkGrid, board_mask: np.ndarray, px_per_mm: float, min_pixels: int = 1) -> np.ndarray:
+    """Which cells of `grid` hold ink in `board_mask` (e.g. the photo after wiping, on the grid from before)."""
+    import cv2
+    rows, cols = grid.occupied.shape
+    if rows == 0 or cols == 0:
+        return np.zeros((rows, cols), bool)
+    h, w = board_mask.shape
+    step = grid.cell_mm * px_per_mm
+    xs = np.clip(np.round(grid.origin_mm[0] * px_per_mm + np.arange(cols + 1) * step).astype(int), 0, w)
+    ys = np.clip(np.round(grid.origin_mm[1] * px_per_mm + np.arange(rows + 1) * step).astype(int), 0, h)
+    ii = cv2.integral(board_mask.astype(np.uint8)).astype(np.int64)
+    sums = (ii[np.ix_(ys[1:], xs[1:])] - ii[np.ix_(ys[:-1], xs[1:])]
+            - ii[np.ix_(ys[1:], xs[:-1])] + ii[np.ix_(ys[:-1], xs[:-1])])
+    return sums >= min_pixels
+
+
 def residual(before: Analysis, after: Analysis, selection: np.ndarray | None = None) -> float:
-    """Share of the cells that had ink before (and were selected) that still have ink."""
-    a, b = before.grid.occupied, after.grid.occupied
-    if a.shape != b.shape:
-        return float(b.mean())
+    """Share of the cells that had ink before (and were selected) that still have ink.
+
+    The photo after wiping is evaluated on the grid from before: a grid fitted to the ink (Zhenghao's) changes
+    its size once ink is gone, so the two grids cannot be compared cell by cell."""
+    a = before.grid.occupied
     target = a if selection is None else (a & selection)
     n = int(target.sum())
-    return float((target & b).sum() / n) if n else 0.0
+    if n == 0:
+        return 0.0
+    b = occupancy_on(before.grid, after.view.mask, after.view.px_per_mm)
+    return float((target & b).sum() / n)

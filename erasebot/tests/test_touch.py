@@ -1,5 +1,7 @@
 """Touch calibration plan: with an ideal arm and a spring board 3 mm below the camera plane, the contacts are found
 there, the descents stop at the stop force, and the fit reports the offset."""
+import os
+os.environ.setdefault("ERASEBOT_NO_ROBOT", "1")      # tests never start a job on the real robot
 import unittest
 
 import numpy as np
