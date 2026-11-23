@@ -6,6 +6,8 @@ Same controller, 1 kHz loop and safety checks as run_real.py, just a short plan:
     python run_square.py --ip IP --calib CALIB --plan-only          # print the plan, robot not touched
     python run_square.py --ip IP --calib CALIB                      # 10 cm square, 8 cm above, 0.10 m/s
     python run_square.py --ip IP --calib CALIB --size 0.15 --speed 0.15 --height 0.06
+    python run_square.py --ip IP --relative                         # NO board / calibration: square in the
+                                                                    # horizontal plane around where the arm is now
 
 Square centre in board coordinates (metres from marker corner 0): --u, --v.
 Before starting: FCI on, arm guided ABOVE the board, tool roughly pointing down,
@@ -32,13 +34,20 @@ MAX_SPEED = 0.20     # m/s average per side; min-jerk peak is 1.875x -> stays un
 def parse():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--ip", help="robot IP (FCI)")
-    p.add_argument("--calib", required=True, help="board calibration YAML")
+    p.add_argument("--calib", help="board calibration YAML (not needed with --relative)")
+    p.add_argument("--relative", action="store_true",
+                   help="no board: square at the CURRENT height and orientation, starting where the arm is "
+                        "(+x first, then +y in the base frame). Nothing moves up or down.")
     p.add_argument("--size", type=float, default=0.10, help="square side, m (default 0.10)")
     p.add_argument("--height", type=float, default=0.08, help="pad height above the board, m (default 0.08)")
     p.add_argument("--speed", type=float, default=0.10, help=f"average speed per side, m/s (max {MAX_SPEED})")
     p.add_argument("--u", type=float, default=None, help="square centre along u (marker 0 -> 1), m")
     p.add_argument("--v", type=float, default=None, help="square centre along v (marker 0 -> 3), m")
     p.add_argument("--gain-scale", type=float, default=1.0, help="translational stiffness scale (default 1.0)")
+    p.add_argument("--settle", type=float, default=1.5,
+                   help="seconds to hold the last point before finishing (soft gains settle slowly)")
+    p.add_argument("--rot-gain-scale", type=float, default=1.0,
+                   help="rotational stiffness scale (1.0 = K_ROT 150 Nm/rad)")
     p.add_argument("--ki", type=float, default=0.0, help="integral gain (0 = off; 1500 = sim value)")
     p.add_argument("--no-rt", action="store_true", help="don't raise the control thread to SCHED_FIFO 80")
     p.add_argument("--plan-only",action="store_true", help="print the plan and exit, no robot connection")
@@ -46,6 +55,10 @@ def parse():
     a = p.parse_args()
     if not a.plan_only and not a.ip:
         p.error("--ip is required")
+    if not a.relative and not a.calib:
+        p.error("--calib is required (or use --relative)")
+    if a.relative and a.plan_only:
+        p.error("--plan-only needs a board; with --relative the path is printed before you type yes anyway")
     if not 0.02 <= a.size <= 0.30:
         p.error("--size must be between 0.02 and 0.30 m")
     if not 0.05 <= a.height <= 0.30:
@@ -98,6 +111,17 @@ def _recover_if_reflex(robot):
     _say(f"error recovery done, robot mode now {_mode(robot)}")
 
 
+def relative_plan(start_pos, R_start, size, speed):
+    """Square in the horizontal plane at the current height; orientation is held as it is."""
+    from trajectory import Plan
+    p0 = np.asarray(start_pos, float)
+    pts = [p0, p0 + [size, 0, 0], p0 + [size, size, 0], p0 + [0, size, 0], p0]
+    plan = Plan(R_start, R_start)
+    for a, b in zip(pts[:-1], pts[1:]):
+        plan.line(a, b, speed)
+    return plan
+
+
 def try_realtime_priority():
     try:
         os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(80))
@@ -112,13 +136,15 @@ def main():
     from board import Board
     from impedance import rot_error
 
+    if a.relative:
+        return main_relative(a)
     board = Board.load(a.calib)
     centre = (a.u if a.u is not None else float(np.mean(C.WIPE_U)),
               a.v if a.v is not None else float(np.mean(C.WIPE_V)))
     print("=" * 70)
     print(f"SQUARE dry run: {a.size * 100:.0f} cm side, {a.height * 100:.0f} cm above the board, "
           f"{a.speed:.2f} m/s, centre (u, v) = ({centre[0]:.3f}, {centre[1]:.3f}) m")
-    print(f"gain={a.gain_scale} ki={a.ki}   board: {a.calib} ({board.method}, {board.stamp})")
+    print(f"gain={a.gain_scale} rot_gain={a.rot_gain_scale} ki={a.ki}   board: {a.calib} ({board.method}, {board.stamp})")
     for w in board.warnings():
         print(f"  WARNING: {w}")
 
@@ -160,7 +186,39 @@ def main():
         sys.exit(2)
     if a.plan_only:
         return
+    execute(a, robot, plan, board, s0)
 
+
+def main_relative(a):
+    """No board, no calibration: square in the horizontal plane at the current height."""
+    import config as C
+    print("=" * 70)
+    print(f"RELATIVE square (no board): {a.size * 100:.0f} cm side at the CURRENT height, {a.speed:.2f} m/s, "
+          f"gain={a.gain_scale} ki={a.ki}")
+    from franka_robot import FrankaRobot
+    _say(f"connecting to {a.ip}...")
+    robot = FrankaRobot(a.ip)
+    _recover_if_reflex(robot)
+    s0 = robot.read_once()
+    _say("connected, planning...")
+    plan = relative_plan(s0.ee_pos, s0.ee_rot, a.size, a.speed)
+    print(f"pad now at {np.round(s0.ee_pos, 3)} m (base frame); it stays at z = {s0.ee_pos[2]:.3f} m the whole time")
+    for i, seg in enumerate(plan.segments):
+        print(f"  segment {i}: to {np.round(seg.end, 3)} m in {seg.duration:.1f} s")
+    print(f"total {plan.duration:.1f} s")
+    reach = max(np.linalg.norm(sg.end) for sg in plan.segments)
+    if reach > C.SAFETY["max_reach"]:
+        print(f"\nREFUSING TO MOVE: square reaches {reach:.2f} m from the base (> {C.SAFETY['max_reach']}): "
+              "guide the arm closer to the robot first")
+        sys.exit(2)
+    print("Check: the square goes +x (away from the robot base), then +y. Nothing within "
+          f"{a.size * 100:.0f} cm of the pad in those directions, and the pad clear of the table/board.")
+    execute(a, robot, plan, None, s0)
+
+
+def execute(a, robot, plan, board, s0):
+    """Torque-control run of `plan` with progress output, watchdog and clean error reporting."""
+    import config as C
     print(f"control thread: {try_realtime_priority() if not a.no_rt else 'normal priority (--no-rt)'}")
     print(f"robot mode before start: {_mode(robot)}")
     if not a.yes:
@@ -171,7 +229,7 @@ def main():
 
     from control_loop import report, run
     from impedance import CartesianImpedance
-    ctrl = CartesianImpedance(s0.q, gain_scale=a.gain_scale, ki=a.ki, rot_gain_scale=1.0)
+    ctrl = CartesianImpedance(s0.q, gain_scale=a.gain_scale, ki=a.ki, rot_gain_scale=a.rot_gain_scale)
 
     # --- progress + watchdog ---------------------------------------------------
     # Prints the plan time once a second. If the loop gets no new robot state for 3 s
@@ -195,7 +253,7 @@ def main():
     t_wall = time.time()
     faulthandler.dump_traceback_later(5.0, exit=False)
     try:
-        log, reason = run(robot, plan, ctrl, board, spring=True, on_tick=on_tick)
+        log, reason = run(robot, plan, ctrl, board, spring=True, on_tick=on_tick, tail=a.settle)
     except Exception as e:                    # noqa: BLE001 - e.g. start rejected
         faulthandler.cancel_dump_traceback_later()
         _say(f"COULD NOT START: {type(e).__name__}: {e}")
@@ -215,10 +273,11 @@ def main():
     print(report(log, board))
     LOG_DIR.mkdir(exist_ok=True)
     out = LOG_DIR / f"real_square_{time.strftime('%Y%m%d-%H%M%S')}.npz"
-    np.savez(out, **log, reason=reason, mode="square", gain_scale=a.gain_scale, ki=a.ki, board_T=board.T,
+    np.savez(out, **log, reason=reason, mode="square_relative" if board is None else "square",
+             gain_scale=a.gain_scale, ki=a.ki, board_T=(np.eye(4) if board is None else board.T),
              pad_below_tcp=C.DUSTER_PAD_BELOW_TCP)
     print(f"log: {out}")
-    if len(log["t"]):
+    if len(log["t"]) and board is not None:
         from plotting import plot
         print(f"plot: {plot(log, board, out.with_suffix('.png'), out.stem)}")
 

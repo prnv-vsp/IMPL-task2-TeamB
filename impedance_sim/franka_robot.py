@@ -25,16 +25,24 @@ import config as C
 from robot_interface import RobotInterface, RobotState
 
 
+_T_LAYOUT = None      # (ndim, order) found on the first call; later calls skip the checks (1 kHz loop)
+
+
 def _as_T(x):
     """4x4 homogeneous transform from whatever pylibfranka returns."""
+    global _T_LAYOUT
     a = np.asarray(x, dtype=float)
+    if _T_LAYOUT is not None and a.ndim == _T_LAYOUT[0] and a.size == 16:
+        T = a.reshape(4, 4, order=_T_LAYOUT[1]) if a.ndim == 1 else a.reshape(4, 4)
+        return T.T if _T_LAYOUT[1] == "T" else T
     if a.size != 16:
         raise ValueError(f"expected 16 values for a transform, got shape {a.shape}")
-    cands = [a.reshape(4, 4, order="F"), a.reshape(4, 4, order="C")] if a.ndim == 1 \
-        else [a.reshape(4, 4), a.reshape(4, 4).T]
-    for T in cands:
+    cands = [(a.reshape(4, 4, order="F"), "F"), (a.reshape(4, 4, order="C"), "C")] if a.ndim == 1 \
+        else [(a.reshape(4, 4), "C"), (a.reshape(4, 4).T, "T")]
+    for T, order in cands:
         if np.allclose(T[3], [0, 0, 0, 1], atol=1e-6) and \
                 np.allclose(T[:3, :3].T @ T[:3, :3], np.eye(3), atol=1e-3):
+            _T_LAYOUT = (a.ndim, order)
             return T
     raise ValueError(f"could not interpret transform layout: {a.ravel()}")
 
@@ -108,6 +116,7 @@ class FrankaRobot(RobotInterface):
         self.active = self.robot.start_torque_control()
         self._t = 0.0
         self._failed = False
+        self._last_tau = None
 
     def read_state(self) -> RobotState:
         try:
@@ -121,11 +130,13 @@ class FrankaRobot(RobotInterface):
         return self._convert(state)
 
     def send_torque(self, tau):
+        tau = np.asarray(tau, float).tolist()
         try:
-            self.active.writeOnce(self.plf.Torques(np.asarray(tau, float).tolist()))
+            self.active.writeOnce(self.plf.Torques(tau))
         except Exception:
             self._failed = True
             raise
+        self._last_tau = tau
         self._need_write = False
 
     def time(self):
@@ -143,7 +154,9 @@ class FrankaRobot(RobotInterface):
         try:
             if not self._need_write:
                 self.active.readOnce()
-            cmd = self.plf.Torques([0.0] * 7)
+            # Finish with the LAST torque we sent, not zeros: a jump to 0 in one tick is a
+            # controller_torque_discontinuity reflex on the FR3 (seen 2026-11-23).
+            cmd = self.plf.Torques(self._last_tau if getattr(self, "_last_tau", None) is not None else [0.0] * 7)
             cmd.motion_finished = True
             self.active.writeOnce(cmd)
         except Exception as e:                           # noqa: BLE001
