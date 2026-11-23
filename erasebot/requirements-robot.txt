@@ -1,0 +1,7 @@
+# Optional, one by one (start_erasebot.sh warns and goes on if one fails):
+# the real D435, the MuJoCo simulation (+ plots), the real FR3. pylibfranka must match the robot's
+# system version (Desk: 5.10 -> 0.21.x); its wheels need glibc >= 2.34 (Ubuntu 22.04 or newer).
+pyrealsense2
+mujoco
+matplotlib
+pylibfranka==0.21.3

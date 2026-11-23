@@ -5,14 +5,24 @@ DrawBot app of assignment 1 (Streamlit, same board view), without RoboDK.
 
 ## Start
 
-Once after cloning, create the double-click launcher (it needs this checkout's absolute path):
+On a fresh PC (e.g. the robot's interface PC), run the setup once. It installs the missing system packages
+(`python3-venv`, `python3-pip`, `git`; asks for sudo only then), creates `.venv`, installs everything, checks camera,
+simulation, robot library and real-time, and creates the launcher:
+
+```bash
+./setup_pc.sh                # again any time; ./setup_pc.sh --fresh rebuilds the .venv
+sudo ./setup_realtime.sh     # robot PC only, once: real-time permissions (then log out and in)
+```
+
+Or by hand: once after cloning, create the double-click launcher (it needs this checkout's absolute path):
 
 ```bash
 ./install_launcher.sh        # -> EraseBot.desktop here + "EraseBot Studio" in the app menu
 ```
 
 Then double-click `EraseBot.desktop` (if Ubuntu asks, right-click it and choose "Allow Launching"),
-or run `./start_erasebot.sh`. The first start creates `.venv` and installs `requirements.txt`.
+or run `./start_erasebot.sh`. The first start creates `.venv`, installs `requirements.txt` (the UI) and then, one by
+one, `requirements-robot.txt` (camera, simulation, robot): if one of those fails, the app starts without it.
 The server runs in the background (log: `logs/streamlit.log`) and the app opens at http://localhost:8501.
 Stop it with `./stop_erasebot.sh`. Without hardware everything runs on fakes: a simulated camera that looks at a
 simulated board, and a "UI demo" simulator that plays the paths back (Robot mode chooses it or MuJoCo for the

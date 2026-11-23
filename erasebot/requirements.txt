@@ -1,3 +1,4 @@
+# Core: the UI needs these (start_erasebot.sh stops if they fail)
 streamlit==1.66.1
 svgpathtools==1.8.0
 shapely==2.1.2
@@ -6,7 +7,3 @@ defusedxml==0.7.1
 numpy
 opencv-python-headless>=4.7
 pyyaml
-pyrealsense2
-mujoco
-matplotlib
-pylibfranka==0.21.3

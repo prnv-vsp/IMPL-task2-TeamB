@@ -12,21 +12,37 @@ fail() {
     notify-send "EraseBot Studio" "$1" 2>/dev/null || true
     exit 1
 }
-up() { curl -s -o /dev/null "$URL"; }
+up() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }      # no curl needed
 
 if up; then
     xdg-open "$URL" >/dev/null 2>&1 &
     exit 0
 fi
 if [ ! -x .venv/bin/streamlit ]; then
-    notify-send "EraseBot Studio" "First start: installing, this takes a minute..." 2>/dev/null || true
-    { python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt; } >>"$LOG" 2>&1 \
-        || fail "Install failed, see erasebot/$LOG"
+    echo "First start: creating .venv and installing requirements (a few minutes)..."
+    notify-send "EraseBot Studio" "First start: installing, this takes a few minutes..." 2>/dev/null || true
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
+        || fail "Python 3.10 or newer is needed (python3 --version)."
+    rm -rf .venv
+    python3 -m venv .venv >>"$LOG" 2>&1 \
+        || fail "Could not create .venv: install it with  sudo apt install python3-venv  (see erasebot/$LOG)"
+    .venv/bin/pip install -q --upgrade pip >>"$LOG" 2>&1
+    .venv/bin/pip install -r requirements.txt >>"$LOG" 2>&1 \
+        || { tail -15 "$LOG" >&2; fail "Installing the UI requirements failed (last lines of erasebot/$LOG above)"; }
+    missing=""
+    for pkg in $(grep -v '^\s*#' requirements-robot.txt | grep -v '^\s*$'); do
+        echo "  optional: $pkg"
+        .venv/bin/pip install "$pkg" >>"$LOG" 2>&1 || missing="$missing $pkg"
+    done
+    if [ -n "$missing" ]; then
+        echo "WARNING: not installed:$missing (see erasebot/$LOG). The app starts without them:" >&2
+        echo "  pyrealsense2 = real camera, mujoco = simulation, pylibfranka = real robot." >&2
+    fi
 fi
 echo "=== $(date) start on port $PORT" >>"$LOG"
 nohup setsid .venv/bin/streamlit run app/streamlit_app.py --server.port "$PORT" --server.headless true \
     >>"$LOG" 2>&1 < /dev/null &
-for _ in $(seq 60); do
+for _ in $(seq 90); do
     sleep 0.5
     if up; then
         xdg-open "$URL" >/dev/null 2>&1 &
@@ -34,4 +50,5 @@ for _ in $(seq 60); do
         exit 0
     fi
 done
-fail "EraseBot Studio did not start, see erasebot/$LOG"
+tail -15 "$LOG" >&2
+fail "EraseBot Studio did not start (last lines of erasebot/$LOG above)"
