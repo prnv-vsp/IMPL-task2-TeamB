@@ -66,7 +66,10 @@ def _store(ss, slots: dict, source: str, replace: bool):
 
 def _camera_view(ss, marker_id: int):
     """The newest frame and the corners of one marker, or an error text."""
-    frame = services.frame(ss.camera_source, state.board(ss), max_age_s=0.0)
+    try:
+        frame = services.frame(ss.camera_source, state.board(ss), max_age_s=0.0)
+    except services.NotAvailable as exc:
+        return None, None, str(exc)
     if frame is None:
         return None, None, "The camera returned no image."
     found = detect_markers(frame.image, ids_wanted=(marker_id,))

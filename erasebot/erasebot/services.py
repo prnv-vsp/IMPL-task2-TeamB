@@ -44,10 +44,13 @@ def world(board: BoardGeometry):
 # ---------------------------------------------------------------- camera
 def _realsense():
     try:
-        from .vision.realsense import RealSenseCamera      # noqa: F401  (added with the real camera)
+        from .vision.realsense import RealSenseCamera
     except ImportError as exc:
-        raise NotAvailable(f"RealSense camera not integrated yet ({exc}).") from exc
-    return RealSenseCamera()
+        raise NotAvailable(f"pyrealsense2 is missing ({exc}): pip install -r requirements.txt") from exc
+    try:
+        return RealSenseCamera()
+    except RuntimeError as exc:       # not plugged in, or another program has it open
+        raise NotAvailable(f"{exc} Close realsense-viewer or other camera programs.") from exc
 
 
 CAMERAS = {"fake": "Simulated camera", "realsense": "Intel RealSense D435"}
@@ -75,7 +78,13 @@ def frame(source: str, board: BoardGeometry, max_age_s: float = 0.15) -> CameraF
         stamp, f = _last_frame.get(source, (0.0, None))
         if f is not None and now - stamp < max_age_s:
             return f
-        f = camera(source, board).read()
+        try:
+            f = camera(source, board).read()
+        except RuntimeError as exc:                     # camera lost (unplugged): drop it, retry next time
+            cam = _cameras.pop(source, None)
+            if cam is not None:
+                cam.close()
+            raise NotAvailable(str(exc)) from exc
         _last_frame[source] = (now, f)
         return f
 
