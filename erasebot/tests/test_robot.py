@@ -103,6 +103,32 @@ class HomeTests(unittest.TestCase):
                 home.check([0, -45, 0, 0, 0, 90, 45])                          # joint 4 at 0 deg: outside
 
 
+class RobotProcessTests(unittest.TestCase):
+    def test_real_path_in_its_own_process_with_the_fake_robot(self):
+        """UI side -> robot process -> Pranav's loop on his fake pylibfranka (MuJoCo) -> status back; stop works."""
+        from erasebot.robot import link
+        try:
+            link.sim_robot_class()
+        except link.LinkError as exc:
+            self.skipTest(str(exc))
+        from erasebot.contracts import Job, JobSettings
+        from erasebot.robot.worker import ProcessRunner
+        os.environ["ERASEBOT_FAKE_FRANKA"] = "1"
+        self.addCleanup(os.environ.pop, "ERASEBOT_FAKE_FRANKA", None)
+        g = BoardGeometry.from_calibration(str(link.IMPEDANCE_DIR / "calib" / "sim_board.yaml"))
+        r = ProcessRunner()
+        r.start(Job(StrokeList(g.width_mm, g.height_mm, None, [Stroke(points=[(150, 150), (300, 150)])]), g,
+                    JobSettings(backend="real", robot_ip="fake", extra={"dry_run": True, "dry_height": 0.05}), "dry"))
+        end = time.time() + 120
+        while r.status().running and time.time() < end and r.status().progress < 0.3:
+            time.sleep(0.2)
+        self.assertTrue(r.status().forces, "no live status from the robot process")
+        r.stop()
+        while r.status().running and time.time() < end:
+            time.sleep(0.2)
+        self.assertEqual(r.status().state, "stopped", r.status().message)
+
+
 class SimRunTests(unittest.TestCase):
     def test_one_line_in_mujoco(self):
         from erasebot.robot import link

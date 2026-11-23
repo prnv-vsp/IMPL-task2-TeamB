@@ -189,7 +189,11 @@ def runner(backend: str, board: BoardGeometry) -> Runner:
             except link.LinkError as exc:
                 raise NotAvailable(str(exc)) from exc
             if backend not in _runners:
-                _runners[backend] = ImpedanceRunner(backend, world=world(board) if backend == "sim" else None)
+                if backend == "real":                    # own process: the 1 kHz loop must not freeze the UI
+                    from .robot.worker import ProcessRunner
+                    _runners[backend] = ProcessRunner()
+                else:
+                    _runners[backend] = ImpedanceRunner(backend, world=world(board))
             return _runners[backend]
     raise NotAvailable(f"Unknown backend {backend!r}.")
 
