@@ -38,19 +38,25 @@ def world(board: BoardGeometry):
             _world.scribble()
             _cameras.pop("fake", None)
             _runners.pop("fake", None)
+            _runners.pop("sim", None)          # the sim draws onto the simulated board too
         return _world
 
 
 # ---------------------------------------------------------------- camera
 def _realsense():
     try:
-        from .vision.realsense import RealSenseCamera      # noqa: F401  (added with the real camera)
+        from .vision.realsense import RealSenseCamera
     except ImportError as exc:
-        raise NotAvailable(f"RealSense camera not integrated yet ({exc}).") from exc
-    return RealSenseCamera()
+        raise NotAvailable(f"pyrealsense2 is missing ({exc}): pip install -r requirements.txt") from exc
+    try:
+        return RealSenseCamera()
+    except RuntimeError as exc:       # not plugged in, or another program has it open
+        raise NotAvailable(f"{exc} Close realsense-viewer or other camera programs.") from exc
 
 
-CAMERAS = {"fake": "Simulated camera", "realsense": "Intel RealSense D435"}
+CAMERAS = {"auto": "Auto: D435, else simulated", "realsense": "Intel RealSense D435", "fake": "Simulated camera"}
+_AUTO_RETRY_S = 5.0            # auto: how often to try the D435 again while on the simulated camera
+_auto_failed_at = 0.0
 
 
 def camera(source: str, board: BoardGeometry) -> Camera:
@@ -69,13 +75,31 @@ def camera(source: str, board: BoardGeometry) -> Camera:
 
 
 def frame(source: str, board: BoardGeometry, max_age_s: float = 0.15) -> CameraFrame | None:
-    """The newest camera frame; several views in one page share it instead of reading the camera again."""
+    """The newest camera frame; several views in one page share it instead of reading the camera again.
+
+    source "auto": the D435 if it works, else the simulated camera (frame.source says which). While on the
+    simulated camera the D435 is tried again every few seconds, so plugging it in switches over by itself.
+    """
+    global _auto_failed_at
+    if source == "auto":
+        if time.time() - _auto_failed_at > _AUTO_RETRY_S:
+            try:
+                return frame("realsense", board, max_age_s)
+            except NotAvailable:
+                _auto_failed_at = time.time()
+        return frame("fake", board, max_age_s)
     now = time.time()
     with _lock:
         stamp, f = _last_frame.get(source, (0.0, None))
         if f is not None and now - stamp < max_age_s:
             return f
-        f = camera(source, board).read()
+        try:
+            f = camera(source, board).read()
+        except RuntimeError as exc:                     # camera lost (unplugged): drop it, retry next time
+            cam = _cameras.pop(source, None)
+            if cam is not None:
+                cam.close()
+            raise NotAvailable(str(exc)) from exc
         _last_frame[source] = (now, f)
         return f
 
@@ -125,10 +149,17 @@ def runner(backend: str, board: BoardGeometry) -> Runner:
             if "fake" not in _runners:
                 _runners["fake"] = FakeRunner(w)
             return _runners["fake"]
-        if backend == "sim":
-            raise NotAvailable("MuJoCo backend comes with Pranav's impedance control (merge to main pending).")
-        if backend == "real":
-            raise NotAvailable("Real FR3 backend comes with Pranav's pylibfranka control (merge to main pending).")
+        if backend in ("sim", "real"):
+            from .robot import link
+            from .robot.runner import ImpedanceRunner
+            try:
+                link.core()
+                link.sim_robot_class() if backend == "sim" else link.franka_robot_class()
+            except link.LinkError as exc:
+                raise NotAvailable(str(exc)) from exc
+            if backend not in _runners:
+                _runners[backend] = ImpedanceRunner(backend, world=world(board) if backend == "sim" else None)
+            return _runners[backend]
     raise NotAvailable(f"Unknown backend {backend!r}.")
 
 

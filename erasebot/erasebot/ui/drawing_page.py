@@ -6,6 +6,8 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
+
 from .. import drawing as backend
 from .. import services
 from ..contracts import JobSettings
@@ -218,6 +220,12 @@ def page(st, cache_parse, cache_sample):
             st.warning(f"The drawing reaches into the {m:.0f} mm edge margin (markers and board edge).")
         if not board.calibrated:
             st.info("Board not calibrated: the size is entered by hand (Board mode).")
+        else:
+            from ..board import REACH_M, unreachable
+            far = [(x, y) for s in strokes for x, y in s.points[::3] if unreachable(board, x, y)]
+            if far:
+                st.warning(f"Part of the drawing is out of the robot's reach (shaded on the board, more than "
+                           f"{REACH_M * 1000:.0f} mm from the base). Move it towards the robot.")
         if not strokes:
             st.warning("Nothing to draw: no visible strokes found.")
         if not shown and not in_margin and strokes:
@@ -302,21 +310,26 @@ def page(st, cache_parse, cache_sample):
 def pen_settings(ss, backend_name: str) -> JobSettings:
     return JobSettings(backend=backend_name, tool="pen", pen=ss.pen, force_n=float(ss.pen_force),
                        speed_mm_s=float(ss.pen_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
-                       robot_ip=ss.robot_ip, extra={"station": station_settings(ss)})
+                       robot_ip=ss.robot_ip, extra={"station": station_settings(ss), "sim_speed": float(ss.sim_speed),
+                                                 "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
+                                                 "sim_fps": int(ss.sim_fps), "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
 def station_settings(ss) -> dict:
     return {"held_tool": ss.held_tool, "adapter_mm": ss.adapter_mm, "grasp_force_n": ss.grasp_force,
             "grasp_speed_m_s": ss.grasp_speed, "approach_mm": ss.approach_mm,
-            "slots": {i: ss[f"slot_{i}"] for i in range(1, 5)}, "stand_points": ss.stand_points,
-            "pen_marker": {"id": int(ss.pen_marker_id), "size_mm": float(ss.pen_marker_mm)},
-            "eraser_marker": {"id": int(ss.eraser_marker_id), "size_mm": float(ss.eraser_marker_mm)}}
+            "slots": {i: ss[f"slot_{i}"] for i in range(1, 5)}, "stand_slots": ss.stand_slots, "eraser_pose": ss.eraser_pose,
+            "pen_marker": {"id": int(ss.pen_marker_id), "size_mm": float(ss.pen_marker_mm),
+                           "grasp_below_mm": float(ss.pen_grasp_below_mm)},
+            "eraser_marker": {"id": int(ss.eraser_marker_id), "size_mm": float(ss.eraser_marker_mm),
+                              "grasp_below_mm": float(ss.eraser_grasp_below_mm)}}
 
 
 def _actions(st, stroke_list: StrokeList):
     ss = st.session_state
     with st.container(border=True):
-        st.markdown("**Run**")
+        st.markdown("**Run**" + (f" · :orange[DRY RUN, {ss.dry_height_mm:g} mm above the board, no contact]"
+                                 if ss.dry_run else ""))
         c1, c2 = st.columns([1, 1.3], vertical_alignment="bottom")
         c1.button("Simulate", on_click=widgets.start_job, width="stretch",
                   args=(ss, stroke_list, pen_settings(ss, ss.sim_backend), "Drawing (simulation)"),

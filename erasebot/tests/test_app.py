@@ -28,6 +28,7 @@ class AppTests(unittest.TestCase):
 
     def new(self):
         at = AppTest.from_file(APP, default_timeout=30)
+        at.session_state["camera_source"] = "fake"      # tests never use the real D435
         at.run()
         self.assertFalse(at.exception, at.exception)
         return at
@@ -42,6 +43,7 @@ class AppTests(unittest.TestCase):
 
     def test_drawing_samples_and_demo_run(self):
         at = self.new()
+        at.session_state["sim_backend"] = "fake"
         for label in at.selectbox(key="sample").options:
             at.selectbox(key="sample").select(label).run()
             self.assertFalse(at.exception, f"{label}: {at.exception}")
@@ -49,16 +51,29 @@ class AppTests(unittest.TestCase):
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(at.session_state["run_backend"], "fake")
 
-    def test_mujoco_not_integrated_yet_warns(self):
+    def test_simulate_starts_mujoco(self):
+        from erasebot.robot import link
+        try:
+            link.sim_robot_class()
+        except link.LinkError as exc:
+            self.skipTest(str(exc))
         at = self.new()
-        at.session_state["sim_backend"] = "sim"
-        at.run()
+        self.assertEqual(at.session_state["sim_backend"], "sim")
         button(at, "Simulate").click().run()
-        self.assertTrue(any("MuJoCo" in w.value for w in at.warning), [w.value for w in at.warning])
+        self.assertFalse(at.exception, at.exception)
+        self.assertEqual(at.session_state["run_backend"], "sim")
+
+    def test_real_robot_without_pylibfranka_warns(self):
+        at = self.new()
+        at.checkbox(key="safe_draw").check().run()
+        button(at, "Draw on the robot").click().run()
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(at.warning or at.error)
 
     def test_erase_flow_with_fakes(self):
         at = self.new()
         at.session_state["mode"] = "Erase"
+        at.session_state["sim_backend"] = "fake"
         at.run()
         button(at, "1 · Look at the board").click().run()
         self.assertFalse(at.exception, at.exception)
@@ -74,6 +89,20 @@ class AppTests(unittest.TestCase):
         button(at, "4 · Check").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertLess(at.session_state["erase_rest"], 0.2)
+
+
+    def test_station_methods(self):
+        at = self.new()
+        at.session_state["mode"] = "Station"
+        at.run()
+        for method in ("teach", "stand_marker", "pen_marker"):
+            with self.subTest(method=method):
+                at.session_state["stand_method"] = method
+                at.run()
+                self.assertFalse(at.exception, at.exception)
+        button(at, "Locate pen with the camera").click().run()        # fake camera: no pose -> a clear message
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(at.warning, "expected a warning about the missing camera pose")
 
 
 if __name__ == "__main__":

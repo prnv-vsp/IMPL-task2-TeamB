@@ -10,13 +10,14 @@ from ..drawing.strokes import DEFAULT_PEN
 
 DEFAULTS = {
     # board (Board mode)
-    "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0,
+    "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0, "auto_size": True, "size_meas": None,
+    "touch_speed_mm": 5.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None,
     "calib_T": None, "calib_source": None, "calib_warnings": [],
     # drawing (Drawing mode)
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
     "fill_on": False, "svg_key": None, "place": None, "aspect": 1.0, "last_nonce": None,
     # pen motion (Robot mode)
-    "pen_force": 3.0, "pen_speed": 50.0, "travel_speed": 150.0, "lift_mm": 20.0,
+    "pen_force": 3.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
     # erasing (Erase mode)
     "eraser_mm": 35.0, "erase_force": 10.0, "erase_speed": 80.0, "px_per_mm": 2.0,
     "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
@@ -25,27 +26,35 @@ DEFAULTS = {
     "held_tool": "none", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
     "slot_1": DEFAULT_PEN, "slot_2": "empty", "slot_3": "empty", "slot_4": "empty",
     "pen_marker_id": 4, "pen_marker_mm": 11.0, "eraser_marker_id": 5, "eraser_marker_mm": 16.0,
-    "stand_points": None, "stand_source": None,
+    "stand_method": "teach", "stand_slots": {}, "stand_source": None, "eraser_pose": None,
+    "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
+    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
-    "sim_backend": "fake", "robot_ip": "172.16.0.2", "camera_source": "fake",
+    "dry_run": False, "dry_height_mm": 50.0, "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,
 }
 
 # Widget keys whose values must survive a mode switch (Streamlit drops a widget's value when it is not drawn).
-KEEP = ("board_w", "board_h", "margin", "marker_mm", "spacing", "optimize", "pen", "keep_colors", "view",
+KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_mm", "touch_contact_n",
+        "touch_stop_n", "safe_touch", "spacing", "optimize", "pen", "keep_colors", "view",
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
-        "approach_mm", "sim_backend", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "approach_mm", "dry_run", "dry_height_mm", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
-        "eraser_marker_id", "eraser_marker_mm", "detector_name", "compressor_name", "planner_name", "live_cam")
+        "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
+        "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm", "stand_grasp_h_mm", "pen_grasp_below_mm",
+        "eraser_grasp_below_mm", "teach_slot", "detector_name", "compressor_name", "planner_name", "live_cam")
 
 # Saved in the setup file.
 SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_source", "spacing", "optimize",
                 "pen", "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force",
                 "erase_speed", "px_per_mm", "max_rounds", "adapter_mm", "grasp_force", "grasp_speed", "approach_mm",
                 "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
-                "eraser_marker_id", "eraser_marker_mm", "stand_points", "stand_source", "sim_backend", "robot_ip", "camera_source")
+                "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_slots", "stand_source",
+                "stand_marker_id", "stand_marker_mm", "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm",
+                "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "sim_backend", "sim_speed", "cam_fps", "robot_ip",
+                "camera_source")
 
 
 def init(ss) -> None:

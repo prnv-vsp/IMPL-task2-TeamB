@@ -6,3 +6,7 @@ defusedxml==0.7.1
 numpy
 opencv-python-headless>=4.7
 pyyaml
+pyrealsense2
+mujoco
+matplotlib
+pylibfranka==0.21.3

@@ -31,8 +31,42 @@ def _load_setup(ss):
     loaded = [k for k in state.SETUP_FIELDS if k in values]
     for k in loaded:
         ss[k] = values[k]
-    state.log(ss, f"Setup loaded from {up.name} ({len(loaded)} settings)")
-    ss.msg = ("success", f"Loaded {len(loaded)} settings from {up.name}.")
+    extra = []
+    try:
+        extra = _restore_files(data)
+    except Exception as exc:
+        ss.msg = ("warning", f"Settings loaded, but {exc}")
+        return
+    state.log(ss, f"Setup loaded from {up.name} ({len(loaded)} settings{', ' + ', '.join(extra) if extra else ''})")
+    ss.msg = ("success", f"Loaded {len(loaded)} settings from {up.name}" + (f", plus {' and '.join(extra)}." if extra
+                                                                            else "."))
+
+
+def _setup_files() -> dict:
+    """The config files that belong to a setup: home pose and board calibration (as saved in config/)."""
+    from .. import calibration
+    from ..robot import home
+    out = {"home_pose": home.load()}
+    if calibration.CONFIG.exists():
+        out["board_calibration_yaml"] = calibration.CONFIG.read_text()
+    return out
+
+
+def _restore_files(data) -> list[str]:
+    from .. import calibration
+    from ..board import BoardGeometry
+    from ..robot import home
+    done = []
+    if isinstance(data.get("home_pose"), dict) and "q_deg" in data["home_pose"]:
+        home.save(data["home_pose"]["q_deg"], data["home_pose"].get("source") or "setup file")
+        done.append("the home pose")
+    text = data.get("board_calibration_yaml")
+    if text:
+        BoardGeometry.from_calibration(text)                 # refuse a broken file before writing it
+        calibration.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        calibration.CONFIG.write_text(text)
+        done.append("the board calibration")
+    return done
 
 
 def page(st):
@@ -41,18 +75,38 @@ def page(st):
         st.subheader("Robot")
         st.text_input("FR3 IP", key="robot_ip", help="Desk: FCI on, brakes open, Franka Hand set as end effector.")
         st.button("Check connection", on_click=_check, args=(ss,), width="stretch")
+        st.toggle("Dry run (no contact)", key="dry_run",
+                  help="Drawing and erasing drive the whole path this high above the board: nothing is touched, "
+                       "no tool needed. For trying a trajectory on the real robot first.")
+        st.number_input("Dry run height (mm)", 20.0, 200.0, step=10.0, key="dry_height_mm", disabled=not ss.dry_run)
         st.subheader("Simulate")
         st.radio("Simulate buttons run in", [k for k in services.BACKENDS if k != "real"], key="sim_backend",
                  format_func=services.BACKENDS.get, disabled=services.busy() is not None,
-                 help="MuJoCo: the real control loop with physics. UI demo: plays the path back in the app only, "
+                 help="MuJoCo: Pranav's control loop with physics. UI demo: plays the path back in the app only, "
                       "for trying the UI without the simulator.")
+        st.select_slider("Simulation speed", options=[1.0, 2.0, 4.0, 0.0], key="sim_speed",
+                         format_func=lambda v: "as fast as possible" if v == 0 else f"{v:g}× real time",
+                         help="MuJoCo only. 1× shows the real cycle time.")
+        st.radio("Show the simulation", ["app", "window", "both"], key="sim_display", horizontal=True,
+                 format_func={"app": "In the app", "window": "MuJoCo window", "both": "Both"}.get,
+                 help="In the app: an image in the run panel. MuJoCo window: MuJoCo's own 3D window, smooth, "
+                      "turn and zoom with the mouse; closing it stops the job.")
+        st.slider("3D view in the app (frames per second)", 2, 15, key="sim_fps",
+                  disabled=ss.sim_display == "window",
+                  help="Above ~15 the page itself becomes the limit; use the MuJoCo window for smooth motion.")
         st.subheader("Camera")
-        st.selectbox("Camera", list(services.CAMERAS), key="camera_source", format_func=services.CAMERAS.get)
+        st.selectbox("Camera", list(services.CAMERAS), key="camera_source", format_func=services.CAMERAS.get,
+                     help="Auto uses the D435 when it is plugged in and free, else the simulated camera.")
+        st.slider("Live view (frames per second)", 1, 15, key="cam_fps",
+                  help="How often the live camera views refresh. The camera itself runs at 30 fps; "
+                       "more than ~10 makes the page busy.")
         st.subheader("Setup file")
         settings = {k: ss.get(k) for k in state.SETUP_FIELDS}
-        st.download_button("Save setup", json.dumps({"erasebot_setup": 1, "settings": settings}, indent=2),
+        st.download_button("Save setup", json.dumps({"erasebot_setup": 1, "settings": settings, **_setup_files()},
+                                                    indent=2),
                            file_name=time.strftime("erasebot-setup-%Y%m%d-%H%M.json"), mime="application/json",
-                           width="stretch", help="Every setting of all modes, with the calibrations.")
+                           width="stretch", help="Every setting of all modes, the home pose and the board "
+                                                 "calibration, in one file.")
         st.file_uploader("Load setup", type=["json"], key="setup_upload", on_change=_load_setup, args=(ss,))
 
     state.message(st)
@@ -65,12 +119,122 @@ def page(st):
         c2.number_input("Drawing speed (mm/s)", 5.0, 200.0, step=5.0, key="pen_speed")
         c1.number_input("Travel speed (mm/s)", 20.0, 400.0, step=10.0, key="travel_speed",
                         help="Tool up, between strokes. Also used when erasing.")
-        c2.number_input("Lift (mm)", 5.0, 100.0, step=5.0, key="lift_mm", help="Tool height between strokes.")
+        c2.number_input("Lift (mm)", 5.0, 100.0, step=1.0, key="lift_mm", help="Tool height between strokes.")
     with right, st.container(border=True):
         st.markdown("**Safety**")
         st.caption("The control loop stops cleanly on: force along the normal > 25 N, tool below the board, "
                    "tool near the board outside the area, speed > 0.5 m/s, tracking error > 10 cm, tilt > 15°. "
                    "Keep a hand on the external stop on the real robot.")
+    _pose_card(st)
+    _home_card(st)
     widgets.run_panel(st)
     with st.expander("Log", expanded=True):
         st.code("\n".join(ss.log[:200]) or "Nothing yet.", language=None)
+
+
+# ---------- live robot pose (read only) ----------
+def _pose_start(ss):
+    from ..robot.pose import MONITOR
+    if services.busy() == "real":
+        ss.msg = ("warning", "A job runs on the robot: the pose is shown in the job panel.")
+        return
+    MONITOR.start(ss.robot_ip)
+
+
+def _pose_stop(ss):
+    from ..robot.pose import MONITOR
+    MONITOR.stop()
+
+
+def _pose_card(st):
+    ss = st.session_state
+    from ..robot.pose import MONITOR
+    with st.container(border=True):
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        c1.markdown("**Robot pose** · read only, the robot does not move")
+        if MONITOR.running:
+            c2.button("Stop", on_click=_pose_stop, args=(ss,), width="stretch", key="pose_stop")
+        else:
+            c2.button("Show live", on_click=_pose_start, args=(ss,), width="stretch", key="pose_start",
+                      help="Needs FCI activated in Desk. Uses the FCI connection: stops itself before a robot job.")
+
+        @st.fragment(run_every=0.3 if MONITOR.running else None)
+        def live():
+            if MONITOR.error:
+                st.error(f"{MONITOR.error}  \nIs FCI activated in Desk, and the IP right?")
+                return
+            p = MONITOR.pose
+            if p is None:
+                st.caption("Connecting..." if MONITOR.running else "Not connected.")
+                return
+            cols = st.columns(3)
+            cols[0].metric("x / y / z (m)", " / ".join(f"{v:.3f}" for v in p.position))
+            cols[1].metric("roll / pitch / yaw (°)", " / ".join(f"{v:.0f}" for v in p.rpy_deg))
+            cols[2].metric("Tool from straight down", f"{p.tool_down_deg:.0f}°")
+            st.caption("Joints (°): " + ", ".join(f"{v:.1f}" for v in p.q_deg)
+                       + f" · external force (N): {', '.join(f'{v:.1f}' for v in p.f_ext)} · mode {p.mode}"
+                       + (f" · gripper {p.gripper_mm:.1f} mm" if p.gripper_mm is not None else ""))
+        live()
+
+
+# ---------- home pose (config/robot_home.json) ----------
+def _home_text(q):
+    return ", ".join(f"{v:g}" for v in q)
+
+
+def _home_save_typed(ss):
+    from ..robot import home
+    try:
+        data = home.save(home.parse(ss.home_text), "typed in the UI")
+    except ValueError as exc:
+        ss.msg = ("error", str(exc))
+        return
+    state.log(ss, "Home pose saved (typed)")
+    ss.msg = ("success", "Home pose saved to config/robot_home.json.")
+    ss.home_text = _home_text(data["q_deg"])
+
+
+def _home_from_robot(ss):
+    from ..robot import home
+    from ..robot.pose import MONITOR, connect, to_pose
+    try:
+        if MONITOR.running and MONITOR.pose is not None and MONITOR.ip == ss.robot_ip:
+            pose = MONITOR.pose
+        else:
+            if services.busy() == "real":
+                raise RuntimeError("A job runs on the robot.")
+            robot, _ = connect(ss.robot_ip)
+            pose = to_pose(robot.read_once())
+        data = home.save(pose.q_deg, f"robot pose at {ss.robot_ip}")
+    except Exception as exc:
+        ss.msg = ("error", f"Could not take the robot pose: {exc}. Is FCI activated in Desk?")
+        return
+    ss.home_text = _home_text(data["q_deg"])
+    state.log(ss, "Home pose saved from the robot")
+    ss.msg = ("success", "The robot's current pose is the new home pose (config/robot_home.json).")
+
+
+def _home_reset(ss):
+    from ..robot import home
+    data = home.save(home.DEFAULT_DEG, "Franka ready pose (reset)")
+    ss.home_text = _home_text(data["q_deg"])
+    ss.msg = ("success", "Home pose reset to Franka's ready pose.")
+
+
+def _home_card(st):
+    ss = st.session_state
+    from ..robot import home
+    data = home.load()
+    ss.setdefault("home_text", _home_text(data["q_deg"]))
+    with st.container(border=True):
+        st.markdown("**Home pose** · jobs start from and end here")
+        st.text_input("Joint angles 1 to 7 (degrees)", key="home_text",
+                      help="Saved in erasebot/config/robot_home.json, shared through git.")
+        c1, c2, c3 = st.columns(3)
+        c1.button("Save these angles", on_click=_home_save_typed, args=(ss,), width="stretch")
+        c2.button("Use the robot's current pose", on_click=_home_from_robot, args=(ss,), type="primary",
+                  width="stretch", help="Guide the arm there (Desk, Programming mode), activate FCI, then click. "
+                                        "Reads only, the robot does not move.")
+        c3.button("Reset to ready pose", on_click=_home_reset, args=(ss,), width="stretch")
+        st.caption(f"Saved: {_home_text(data['q_deg'])} · from {data['source']}"
+                   + (f", {data['stamp']}" if data.get("stamp") else ""))

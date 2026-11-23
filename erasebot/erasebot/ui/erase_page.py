@@ -10,7 +10,7 @@ from .. import pipeline, services
 from ..contracts import JobSettings
 from ..drawing.strokes import ERASER_COLOR, PENS
 from ..vision import render
-from ..vision.rectify import annotate, detect_markers
+from ..vision.rectify import annotate, detect_markers, layout_problem
 from . import state, widgets
 
 LAYERS = ["Photo", "Ink", "Cells", "Path"]
@@ -87,7 +87,10 @@ def _erase_settings(ss, backend: str) -> JobSettings:
     return JobSettings(backend=backend, tool="eraser", force_n=float(ss.erase_force),
                        speed_mm_s=float(ss.erase_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip,
-                       extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss)})
+                       extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
+                              "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
+                              "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
+                              "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
 def _after_run(ss):
@@ -124,7 +127,7 @@ def _sidebar(st):
 def _camera_card(st, board):
     ss = st.session_state
 
-    @st.fragment(run_every=1.0 if ss.get("live_cam", True) else None)
+    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
     def live():
         try:
             frame = services.frame(ss.camera_source, board)
@@ -135,9 +138,12 @@ def _camera_card(st, board):
             st.caption("No image.")
             return
         markers = detect_markers(frame.image)
-        st.image(annotate(frame.image, markers), width="stretch",
-                 caption=f"{services.CAMERAS.get(ss.camera_source, ss.camera_source)} · "
+        st.image(render.image_to_jpeg_bytes(annotate(frame.image, markers)), width="stretch",
+                 caption=f"{frame.source or services.CAMERAS.get(ss.camera_source)} · "
                          f"{len(markers)}/4 board markers")
+        problem = layout_problem(markers)
+        if problem:
+            st.error(problem)
     live()
 
 
@@ -178,6 +184,9 @@ def page(st):
                   disabled=after is None or not ss.get("erase_rest") or not rounds_left,
                   help="Plan a new path over the ink that is still there.")
         has_path = bool(path and path.strokes)
+        if ss.dry_run:
+            st.markdown(f":orange[DRY RUN: the eraser path {ss.dry_height_mm:g} mm above the board, no contact "
+                        "(Robot mode)]")
         e1, e2 = st.columns([1, 1.3], vertical_alignment="bottom")
         e1.button("3 · Simulate", on_click=widgets.start_job, disabled=not has_path, width="stretch",
                   args=(ss, path, _erase_settings(ss, ss.sim_backend), "Erase (simulation)"),

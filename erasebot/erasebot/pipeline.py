@@ -31,7 +31,10 @@ class PipelineError(RuntimeError):
 
 def analyse(frame: CameraFrame, board: BoardGeometry, detector: InkDetector, compressor: GridCompressor,
             eraser_mm: float, px_per_mm: float = 2.0) -> Analysis:
-    from .vision.rectify import marker_regions_mm, rectify
+    from .vision.rectify import detect_markers, layout_problem, marker_regions_mm, rectify
+    problem = layout_problem(detect_markers(frame.image))
+    if problem:
+        raise PipelineError(problem)
     ink = detector.detect(frame)
     view = rectify(frame, board, px_per_mm=px_per_mm, mask=ink.mask)
     if view is None:

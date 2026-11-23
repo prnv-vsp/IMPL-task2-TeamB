@@ -24,6 +24,9 @@
   .erasing .gline { stroke: rgba(22, 24, 27, .07); stroke-width: .3; }
   .erasing .gline.major { stroke: rgba(22, 24, 27, .14); stroke-width: .4; }
   .marker { fill: none; stroke: #9aa0a6; stroke-width: .5; stroke-dasharray: 1.5 1.5; }
+  .noreach { fill: #8a9099; fill-opacity: .18; fill-rule: evenodd; stroke: none; }
+  .reachline { fill: none; stroke: #8a9099; stroke-width: .6; stroke-dasharray: 3 2; }
+  .reachlbl { fill: #6a6f76; }
   .cell { fill: #e0457b; fill-opacity: .10; stroke: #e0457b; stroke-opacity: .35; stroke-width: .3; }
   .epath { fill: none; stroke: #e0457b; stroke-opacity: .16; stroke-linecap: butt; stroke-linejoin: round; }
   .eline { fill: none; stroke: #e0457b; stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; }
@@ -49,6 +52,7 @@
     <rect class="surface" id="surface"></rect>
     <image id="photo" preserveAspectRatio="none"></image>
     <image id="inkImg" preserveAspectRatio="none"></image>
+    <g id="noreach"></g>
     <g id="cells"></g>
     <g id="erase"></g>
     <g id="markers"></g>
@@ -87,7 +91,7 @@ const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 
 function drawBoard() {
   const { w: W, h: H, margin: m } = A.board, pad = Math.max(W, H) * 0.07;
-  board.setAttribute("viewBox", `${-pad} ${-pad} ${W + pad * 1.6} ${H + pad * 1.6}`);
+  board.setAttribute("viewBox", `${-pad} ${-pad} ${W + pad * 1.9} ${H + pad * 1.9}`);
   Object.entries({ x: 0, y: 0, width: W, height: H }).forEach(([k, v]) => $("surface").setAttribute(k, v));
   Object.entries({ x: m, y: m, width: Math.max(0, W - 2 * m), height: Math.max(0, H - 2 * m) }).forEach(([k, v]) => $("marginRect").setAttribute(k, v));
   $("marginRect").style.display = m > 0 ? "" : "none";
@@ -103,6 +107,15 @@ function drawBoard() {
   const ay = el("line", { x1: 0, y1: 0, x2: 0, y2: a }); ay.style.stroke = "#23864a"; ay.style.strokeWidth = aw;
   L.append(ax, ay, txt(a + fs * 0.4, fs * 0.35, "x", "start", fs, "#c0392b"), txt(fs * 0.4, a + fs * 0.9, "y", "start", fs, "#23864a"));
   const home = el("circle", { cx: 0, cy: 0, r: fs * 0.35 }); home.style.fill = "#16181b"; L.append(home);
+  // board size in numbers: width under the bottom edge, height along the right edge (marker centre to centre)
+  const dimW = txt(W / 2, H + fs * 1.9, `${f1(W)} mm`, "middle", fs * 1.1, "#3a3f45");
+  const dimH = txt(W + fs * 1.9, H / 2, `${f1(H)} mm`, "middle", fs * 1.1, "#3a3f45");
+  dimH.setAttribute("transform", `rotate(90 ${W + fs * 1.9} ${H / 2})`);
+  const lw = Math.max(W, H) / 900;
+  const dl = (x1, y1, x2, y2) => { const l = el("line", { x1, y1, x2, y2 }); l.style.stroke = "#9aa0a6"; l.style.strokeWidth = lw; return l; };
+  L.append(dl(0, H + fs * 0.9, W, H + fs * 0.9), dl(0, H + fs * 0.6, 0, H + fs * 1.2), dl(W, H + fs * 0.6, W, H + fs * 1.2),
+           dl(W + fs * 0.9, 0, W + fs * 0.9, H), dl(W + fs * 0.6, 0, W + fs * 1.2, 0), dl(W + fs * 0.6, H, W + fs * 1.2, H),
+           dimW, dimH);
   const hs = Math.max(W, H) * 0.022;
   document.querySelectorAll(".handle").forEach((h) => { h.setAttribute("width", hs); h.setAttribute("height", hs); });
   $("dim").style.fontSize = fs * 1.05 + "px";
@@ -176,6 +189,7 @@ function drawLayers() {
   const L = A.layers || {};
   setImage("photo", L.photo);
   setImage("inkImg", L.ink);
+  drawReach();
   const cg = $("cells"); cg.innerHTML = "";
   (L.cells || []).forEach((r) => cg.append(el("rect", { x: r[0], y: r[1], width: r[2], height: r[3] }, "cell")));
   const eg = $("erase"); eg.innerHTML = "";
@@ -194,6 +208,32 @@ function drawLayers() {
     const r = Math.max(A.board.w, A.board.h) / 110;
     tg.append(el("circle", { cx: L.tool[0], cy: L.tool[1], r }, L.tool[2] ? "toolmark" : "toolmark up"));
   }
+}
+
+/* out of reach: the board minus the disc the robot reaches, with the arc and a label */
+function drawReach() {
+  const g = $("noreach"); g.innerHTML = "";
+  const c = A.reach, { w: W, h: H } = A.board;
+  if (!c) return;
+  const [cx, cy, r] = c;
+  if (cx - r <= 0 && cx + r >= W && cy - r <= 0 && cy + r >= H &&
+      [[0, 0], [W, 0], [0, H], [W, H]].every(([x, y]) => Math.hypot(x - cx, y - cy) <= r)) return;   // all reachable
+  const id = "boardclip";
+  if (!document.getElementById(id)) {
+    const defs = el("defs", {}), cp = el("clipPath", { id }); cp.append(el("rect", {}));
+    defs.append(cp); board.prepend(defs);
+  }
+  const cr = document.querySelector(`#${id} rect`);
+  Object.entries({ x: 0, y: 0, width: W, height: H }).forEach(([k, v]) => cr.setAttribute(k, v));
+  const circle = `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`;
+  const shade = el("path", { d: `M 0 0 H ${W} V ${H} H 0 Z ${circle}`, "clip-path": `url(#${id})` }, "noreach");
+  const arc = el("circle", { cx, cy, r, "clip-path": `url(#${id})` }, "reachline");
+  g.append(shade, arc);
+  // label in the shaded area: the board corner farthest from the reach centre, pulled a bit inside
+  const far = [[0, 0], [W, 0], [0, H], [W, H]].sort((a, b) => Math.hypot(b[0] - cx, b[1] - cy) - Math.hypot(a[0] - cx, a[1] - cy))[0];
+  const fs = Math.max(W, H) / 55, m = Math.max(W, H) * 0.05;
+  const lx = far[0] === 0 ? m : W - m, ly = far[1] === 0 ? m + fs : H - m;
+  g.append(txt(lx, ly, "out of reach", far[0] === 0 ? "start" : "end", fs, "#6a6f76"));
 }
 
 function drawMarkers() {
