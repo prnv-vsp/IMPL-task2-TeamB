@@ -92,6 +92,8 @@ class ImpedanceRunner:
             self._status.log.append(line)
 
     def _run(self, job: Job):
+        if job.settings.extra.get("mode") == "relative_square":
+            return self._run_relative(job)
         t_wall = time.time()
         try:
             config, Board, Safety, run, report, CartesianImpedance = link.core()
@@ -102,6 +104,9 @@ class ImpedanceRunner:
             self.result = None
             tool = st.tool if touch else ("eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen")
             speed = float(st.extra.get("sim_speed", self.speed))
+            # hold the last point before finishing: soft gains settle slowly (run_square: 1.5 s; 0.5 s ended
+            # the run while the arm was still moving)
+            settle = float(st.extra.get("real_settle_s", 1.5)) if self.backend == "real" else 0.5
             self._update(message="connecting to the robot (FCI)" if self.backend == "real"
                          else "building the simulation")
             t_conn = time.time()
@@ -118,7 +123,7 @@ class ImpedanceRunner:
                                 depth=0.005 if tool == "pen" else 0.002,
                                 hover=float(st.extra.get("dry_height", 0.05)) if dry else 0.0)
             if self.backend == "real":
-                scale = float(st.extra.get("real_speed_scale", config.REAL["speed_scale"]))
+                scale = float(st.extra.get("real_speed_scale", 1.0))
                 ms.speed, ms.travel, ms.vertical = ms.speed * scale, ms.travel * scale, ms.vertical * scale
             if self.backend == "real":
                 _preflight(board, s0, job, strokes if not touch else None, ms, config)
@@ -138,10 +143,13 @@ class ImpedanceRunner:
             if self.backend == "sim":
                 ctrl = CartesianImpedance(s0.q, gain_scale=1.0, ki=config.KI_TRANS)
             else:
-                gain = float(st.extra.get("real_gain_scale", config.REAL["gain_scale"]))
+                # Defaults = what drove Yash's run_square on the FR3: stiffness x1, rotation x1, no integral
+                gain = float(st.extra.get("real_gain_scale", 1.0))
+                rot = float(st.extra.get("real_rot_gain_scale", config.REAL["rot_gain_scale"]))
                 ki = float(st.extra.get("real_ki", config.REAL["ki"]))
-                ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=config.REAL["rot_gain_scale"])
-                self._log(f"real robot: stiffness x{gain:g}, integral {ki:g}, speed x{ms.speed / (st.speed_mm_s / 1000):g}")
+                ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=rot)
+                self._log(f"real robot: stiffness x{gain:g}, rotation x{rot:g}, integral {ki:g}, "
+                          f"speed x{float(st.extra.get('real_speed_scale', 1.0)):g}, hold {settle:g} s at the end")
             self._log(f"touch calibration, {len(plan.targets)} points, {tool}, stop at "
                       f"{st.extra.get('touch_stop_n', 3.0)} N" if touch else
                       f"DRY RUN {ms.hover * 1000:.0f} mm above the board, {len(strokes)} strokes, plan "
@@ -212,7 +220,7 @@ class ImpedanceRunner:
                 return None
 
             try:
-                log, reason = run(tap, plan, ctrl, board, safety=safety, on_tick=on_tick)
+                log, reason = run(tap, plan, ctrl, board, safety=safety, on_tick=on_tick, tail=settle)
             finally:
                 if window is not None:
                     window.close(keep_open=True)                         # the user closes it when done
@@ -255,6 +263,82 @@ class ImpedanceRunner:
             self._write_log(job, f"{state}: {reason}")
         except Exception as exc:                 # never leave the UI waiting on a dead thread
             self._update(state="error", tool_down=False, message=f"{type(exc).__name__}: {exc}")
+            self._write_log(job, f"error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+
+    def _run_relative(self, job: Job):
+        """Yash's run_square --relative: a square in the horizontal plane at the CURRENT height and orientation,
+        starting where the arm is (+x, then +y in the base frame). No board, no calibration. Real robot only."""
+        t_wall = time.time()
+        try:
+            config, Board, Safety, run, report, CartesianImpedance = link.core()
+            from run_square import relative_plan             # impedance_sim/run_square.py, as it ran on the FR3
+            st = job.settings
+            size, speed = float(st.extra.get("size_m", 0.10)), float(st.extra.get("speed_m_s", 0.10))
+            settle = float(st.extra.get("real_settle_s", 1.5))
+            self._update(message="connecting to the robot (FCI)")
+            FrankaRobot = link.franka_robot_class()
+            robot = FrankaRobot(st.robot_ip)
+            from .pose import recover_if_needed
+            recover_if_needed(robot.robot, self._log)
+            s0 = robot.read_once()
+            plan = relative_plan(s0.ee_pos, s0.ee_rot, size, speed)
+            reach = max(float(np.linalg.norm(sg.end)) for sg in plan.segments)
+            if reach > config.SAFETY["max_reach"]:
+                raise RuntimeError(f"Not started: the square reaches {reach:.2f} m from the base "
+                                   f"(> {config.SAFETY['max_reach']} m). Guide the arm closer to the robot.")
+            gain = float(st.extra.get("real_gain_scale", 1.0))
+            rot = float(st.extra.get("real_rot_gain_scale", 1.0))
+            ki = float(st.extra.get("real_ki", 0.0))
+            ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=rot)
+            self._log(f"test square (no board): {size * 100:.0f} cm at z = {s0.ee_pos[2]:.3f} m, {speed:.2f} m/s, "
+                      f"stiffness x{gain:g}, rotation x{rot:g}, integral {ki:g}, hold {settle:g} s, "
+                      f"plan {plan.duration:.1f} s")
+            seg_end = np.cumsum([sg.duration for sg in plan.segments])
+            tap = _Tap(robot)
+            f_filt = [0.0]
+
+            def on_tick(i):
+                if self._stop.is_set():
+                    return False
+                s = tap.last
+                if s is not None:
+                    f_filt[0] += 0.05 * (float(np.linalg.norm(s.f_ext)) - f_filt[0])
+                if i % STATUS_EVERY:
+                    return None
+                t = robot.time()
+                side = min(int(np.searchsorted(seg_end, t)), len(seg_end) - 1)
+                with self._lock:
+                    fh = self._status.forces
+                    fh.append((round(t, 3), round(f_filt[0], 2)))
+                    while fh and fh[0][0] < t - FORCE_HISTORY_S:
+                        fh.pop(0)
+                self._update(progress=min(t / plan.duration, 1.0), force_n=f_filt[0],
+                             message=f"test square, side {side + 1}/4" if t < plan.duration else "holding")
+                return None
+
+            self._update(forces=[], message="test square, side 1/4")
+            log, reason = run(tap, plan, ctrl, None, safety=Safety(None), on_tick=on_tick, tail=settle)
+            if reason.startswith("stopped"):
+                reason = "stopped by the user"
+            if state_is_error(reason):
+                try:
+                    from .pose import errors_text
+                    why = errors_text(robot.robot.read_once().last_motion_errors)
+                    if why:
+                        reason += f" | robot: {why}"
+                except Exception:
+                    pass
+            for line in (report(log) if len(log["t"]) else "no samples").splitlines():
+                self._log(line)
+            sr = robot.success_rate() if hasattr(robot, "success_rate") else None
+            if sr is not None:
+                self._log(f"libfranka control_command_success_rate {sr:.3f}")
+            state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
+            self._update(state=state, progress=1.0 if state == "done" else self._status.progress,
+                         message=f"{reason} ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {reason}")
+        except Exception as exc:
+            self._update(state="error", message=f"{type(exc).__name__}: {exc}")
             self._write_log(job, f"error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
 
     def _write_log(self, job, text):

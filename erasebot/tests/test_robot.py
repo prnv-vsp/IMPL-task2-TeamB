@@ -129,6 +129,30 @@ class RobotProcessTests(unittest.TestCase):
         self.assertEqual(r.status().state, "stopped", r.status().message)
 
 
+    def test_relative_square_needs_no_board(self):
+        """Yash's run_square --relative through the robot process, on the fake robot, without a calibration."""
+        from erasebot.robot import link
+        try:
+            link.sim_robot_class()
+        except link.LinkError as exc:
+            self.skipTest(str(exc))
+        from erasebot.contracts import Job, JobSettings
+        from erasebot.robot.worker import ProcessRunner
+        os.environ["ERASEBOT_FAKE_FRANKA"] = "1"
+        self.addCleanup(os.environ.pop, "ERASEBOT_FAKE_FRANKA", None)
+        g = BoardGeometry()
+        r = ProcessRunner()
+        r.start(Job(StrokeList(g.width_mm, g.height_mm, None, []), g,
+                    JobSettings(backend="real", robot_ip="fake",
+                                extra={"mode": "relative_square", "size_m": 0.05, "speed_m_s": 0.10}), "square"))
+        end = time.time() + 120
+        while r.status().running and time.time() < end:
+            time.sleep(0.2)
+        s = r.status()
+        self.assertEqual(s.state, "done", s.message + "\n" + "\n".join(s.log))
+        self.assertTrue(any("test square (no board)" in line for line in s.log))
+
+
 class SimRunTests(unittest.TestCase):
     def test_one_line_in_mujoco(self):
         from erasebot.robot import link

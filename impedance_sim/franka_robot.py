@@ -34,7 +34,9 @@ def _as_T(x):
     a = np.asarray(x, dtype=float)
     if _T_LAYOUT is not None and a.ndim == _T_LAYOUT[0] and a.size == 16:
         T = a.reshape(4, 4, order=_T_LAYOUT[1]) if a.ndim == 1 else a.reshape(4, 4)
-        return T.T if _T_LAYOUT[1] == "T" else T
+        T = T.T if _T_LAYOUT[1] == "T" else T
+        if T[3, 0] == 0.0 and T[3, 1] == 0.0 and T[3, 2] == 0.0 and T[3, 3] == 1.0:   # cheap check, still fast
+            return T                                       # (a different layout falls through to the full check)
     if a.size != 16:
         raise ValueError(f"expected 16 values for a transform, got shape {a.shape}")
     cands = [(a.reshape(4, 4, order="F"), "F"), (a.reshape(4, 4, order="C"), "C")] if a.ndim == 1 \

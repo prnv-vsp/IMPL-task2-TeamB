@@ -30,7 +30,8 @@ DEFAULTS = {
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
     "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
-    "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 0.5, "real_ki": 0.0, "real_speed_scale": 0.5, "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
+    "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 1.0, "real_rot_gain_scale": 1.0, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
+    "rel_square_mm": 100.0, "rel_square_speed": 100.0, "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,
 }
 
@@ -40,7 +41,8 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_m
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
-        "approach_mm", "dry_run", "dry_height_mm", "real_gain_scale", "real_ki", "real_speed_scale", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "approach_mm", "dry_run", "dry_height_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s",
+        "rel_square_mm", "rel_square_speed", "safe_relative", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
         "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
         "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm", "stand_grasp_h_mm", "pen_grasp_below_mm",
@@ -53,8 +55,18 @@ SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_s
                 "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
                 "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_slots", "stand_source",
                 "stand_marker_id", "stand_marker_mm", "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm",
-                "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "sim_backend", "sim_speed", "cam_fps", "robot_ip",
+                "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale",
+                "real_settle_s", "sim_backend", "sim_speed", "cam_fps", "robot_ip",
                 "camera_source")
+
+
+def real_controller(ss) -> dict:
+    """The real-robot controller settings every job carries in JobSettings.extra (Robot mode, "Real robot
+    controller"). Defaults = what worked on the FR3 with Yash's run_square.py: stiffness x1.0, rotation x1.0,
+    no integral, settle 1.5 s at the end."""
+    return {"real_gain_scale": float(ss.real_gain_scale), "real_rot_gain_scale": float(ss.real_rot_gain_scale),
+            "real_ki": float(ss.real_ki), "real_speed_scale": float(ss.real_speed_scale),
+            "real_settle_s": float(ss.real_settle_s)}
 
 
 def init(ss) -> None:

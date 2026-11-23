@@ -90,8 +90,7 @@ def _erase_settings(ss, backend: str) -> JobSettings:
                        extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
                               "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
                               "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
-                              "real_gain_scale": float(ss.real_gain_scale), "real_ki": float(ss.real_ki),
-                              "real_speed_scale": float(ss.real_speed_scale),
+                              **state.real_controller(ss),
                               "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 

@@ -60,7 +60,8 @@ class ProcessRunner:
         from . import link
         link.core()
         link.franka_robot_class()                     # fail early here if pylibfranka is missing
-        link.board_for(job.board, "real")
+        if job.settings.extra.get("mode") != "relative_square":     # the test square needs no board
+            link.board_for(job.board, "real")
         from .pose import MONITOR                     # one FCI client at a time: end the read-only pose view
         MONITOR.stop()
         env = dict(os.environ)

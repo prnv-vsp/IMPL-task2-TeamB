@@ -113,14 +113,21 @@ def page(st):
                   help="Drawing and erasing drive the whole path this high above the board: nothing is touched, "
                        "no tool needed. For trying a trajectory on the real robot first.")
         st.number_input("Dry run height (mm)", 20.0, 200.0, step=10.0, key="dry_height_mm", disabled=not ss.dry_run)
-        with st.expander("Real robot controller (bring-up)"):
-            st.caption("Pranav's careful start: half stiffness, no integral, half speed. Joint friction then holds "
-                       "the arm cm away from its target. Raise step by step (README: 1.0 and 1500 in the end).")
+        with st.expander("Real robot controller"):
+            st.caption("Defaults = what drove the square on the FR3 (Yash's run_square.py): stiffness x1.0, "
+                       "rotation x1.0, no integral, full speed, hold 1.5 s at the end.")
             st.slider("Stiffness scale", 0.2, 1.5, step=0.1, key="real_gain_scale",
-                      help="x K_TRANS (800/800/400 N/m). Higher follows the target closer.")
+                      help="x K_TRANS (800/800/400 N/m). Lower: the arm hangs further behind its target.")
+            st.slider("Rotation stiffness scale", 0.2, 1.5, step=0.1, key="real_rot_gain_scale",
+                      help="x K_ROT (150 Nm/rad): keeps the tool pointing at the board.")
             st.select_slider("Integral gain", [0.0, 500.0, 1000.0, 1500.0, 2000.0], key="real_ki",
-                             help="Pulls out the friction offset over time (sim: 1500 -> 1.5 mm mean error).")
+                             help="Pulls out the friction offset over time (sim: 1500 -> 1.5 mm mean error). "
+                                  "0 on the real robot until tested.")
             st.slider("Speed scale", 0.1, 1.0, step=0.1, key="real_speed_scale")
+            st.number_input("Hold at the end (s)", 0.5, 5.0, step=0.5, key="real_settle_s",
+                            help="Hold the last point this long before finishing: with 0.5 s the run ended while "
+                                 "the arm was still moving.")
+            st.button("Back to the run_square values", on_click=_controller_defaults, args=(ss,), width="stretch")
         st.subheader("Simulate")
         st.radio("Simulate buttons run in", [k for k in services.BACKENDS if k != "real"], key="sim_backend",
                  format_func=services.BACKENDS.get, disabled=services.busy() is not None,
@@ -169,6 +176,7 @@ def page(st):
                    "Keep a hand on the external stop on the real robot.")
     _pose_card(st)
     _home_card(st)
+    _relative_square_card(st)
     widgets.run_panel(st)
     _run_log(st)
     with st.expander("App log (this browser)", expanded=False):
@@ -203,6 +211,39 @@ def _pose_start(ss):
 def _pose_stop(ss):
     from ..robot.pose import MONITOR
     MONITOR.stop()
+
+
+def _relative_square(ss):
+    from ..contracts import JobSettings
+    from ..drawing.strokes import StrokeList
+    from . import widgets
+    b = state.board(ss)
+    settings = JobSettings(backend="real", robot_ip=ss.robot_ip,
+                           extra={"mode": "relative_square", "size_m": float(ss.rel_square_mm) / 1000,
+                                  "speed_m_s": float(ss.rel_square_speed) / 1000, **state.real_controller(ss)})
+    widgets.start_job(ss, StrokeList(b.width_mm, b.height_mm, None, []), settings, "Test square (no board)")
+
+
+def _relative_square_card(st):
+    ss = st.session_state
+    with st.container(border=True):
+        st.markdown("**Test square (no board)** · Yash's run_square --relative")
+        st.caption("The hand draws a square in the air at its CURRENT height and orientation, starting where it is: "
+                   "first +x (away from the robot base), then +y. No board, no calibration, nothing touched. "
+                   "Uses the controller settings above.")
+        c1, c2, c3 = st.columns([1, 1, 1.4], vertical_alignment="bottom")
+        c1.number_input("Side (mm)", 20.0, 300.0, step=10.0, key="rel_square_mm")
+        c2.number_input("Speed (mm/s)", 10.0, 200.0, step=10.0, key="rel_square_speed")
+        with c3:
+            st.checkbox("Space clear in +x / +y, hand on the stop", key="safe_relative")
+            st.button("Run test square on the robot", type="primary", on_click=_relative_square, args=(ss,),
+                      width="stretch", disabled=not ss.get("safe_relative"))
+
+
+def _controller_defaults(ss):
+    from . import state as st_
+    for k in ("real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s"):
+        ss[k] = st_.DEFAULTS[k]
 
 
 def _recover(ss):
