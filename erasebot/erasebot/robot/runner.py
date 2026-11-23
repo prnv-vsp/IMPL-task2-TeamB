@@ -22,7 +22,7 @@ from .plans import MotionSettings, strokes_plan, work_area_uv
 CONTACT_HEIGHT = 0.001        # m: below this (and pushing) the tool counts as touching the board
 CONTACT_FORCE = 0.3           # N
 STATUS_EVERY = 20             # ticks (ms of robot time) between status updates
-VIEW_EVERY_S = 0.15           # sim only: wall seconds between 3D view images
+VIEW_FPS = 10                 # sim only: default frame rate of the 3D view in the app
 VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
 
@@ -114,7 +114,12 @@ class ImpedanceRunner:
 
             tap = _Tap(robot)
             view = _View(robot, board, job.board) if self.backend == "sim" and st.extra.get("sim_view", True) else None
+            view_every = 1.0 / max(1.0, float(st.extra.get("sim_fps", VIEW_FPS)))
             last_view = [0.0]
+            window = None
+            if self.backend == "sim" and st.extra.get("sim_window"):
+                from .sim_window import SimWindow
+                window = SimWindow(board, s0.q)
             trace = _Trace(self.world, job, tool, board) if self.world is not None else None
             t0 = time.perf_counter()
             f_filt = [0.0]
@@ -136,7 +141,11 @@ class ImpedanceRunner:
                 self._update(progress=min(t / plan.duration, 1.0), tool_xy_mm=(x, y), tool_down=down,
                              force_n=f_filt[0], stroke_index=max(k, 0) + 1,
                              message=f"stroke {max(k, 0) + 1}/{len(strokes)}")
-                if view is not None and time.perf_counter() - last_view[0] > VIEW_EVERY_S:
+                if window is not None:
+                    if not window.is_running() and t > 5.0:             # closed by the user (after start-up)
+                        return False
+                    window.send(robot.data.qpos)
+                if view is not None and time.perf_counter() - last_view[0] > view_every:
                     last_view[0] = time.perf_counter()
                     img = view.render()
                     if img is not None:
@@ -148,7 +157,11 @@ class ImpedanceRunner:
                         time.sleep(lag)
                 return None
 
-            log, reason = run(tap, plan, ctrl, board, safety=safety, on_tick=on_tick)
+            try:
+                log, reason = run(tap, plan, ctrl, board, safety=safety, on_tick=on_tick)
+            finally:
+                if window is not None:
+                    window.close(keep_open=True)                         # the user closes it when done
             if view is not None:
                 img = view.render()
                 if img is not None:

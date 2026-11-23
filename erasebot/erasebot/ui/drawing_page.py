@@ -302,7 +302,8 @@ def page(st, cache_parse, cache_sample):
 def pen_settings(ss, backend_name: str) -> JobSettings:
     return JobSettings(backend=backend_name, tool="pen", pen=ss.pen, force_n=float(ss.pen_force),
                        speed_mm_s=float(ss.pen_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
-                       robot_ip=ss.robot_ip, extra={"station": station_settings(ss), "sim_speed": float(ss.sim_speed)})
+                       robot_ip=ss.robot_ip, extra={"station": station_settings(ss), "sim_speed": float(ss.sim_speed),
+                                                 "sim_fps": int(ss.sim_fps), "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
 def station_settings(ss) -> dict:

@@ -83,6 +83,13 @@ def page(st):
         st.select_slider("Simulation speed", options=[1.0, 2.0, 4.0, 0.0], key="sim_speed",
                          format_func=lambda v: "as fast as possible" if v == 0 else f"{v:g}× real time",
                          help="MuJoCo only. 1× shows the real cycle time.")
+        st.radio("Show the simulation", ["app", "window", "both"], key="sim_display", horizontal=True,
+                 format_func={"app": "In the app", "window": "MuJoCo window", "both": "Both"}.get,
+                 help="In the app: an image in the run panel. MuJoCo window: MuJoCo's own 3D window, smooth, "
+                      "turn and zoom with the mouse; closing it stops the job.")
+        st.slider("3D view in the app (frames per second)", 2, 15, key="sim_fps",
+                  disabled=ss.sim_display == "window",
+                  help="Above ~15 the page itself becomes the limit; use the MuJoCo window for smooth motion.")
         st.subheader("Camera")
         st.selectbox("Camera", list(services.CAMERAS), key="camera_source", format_func=services.CAMERAS.get,
                      help="Auto uses the D435 when it is plugged in and free, else the simulated camera.")

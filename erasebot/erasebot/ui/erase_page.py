@@ -88,7 +88,8 @@ def _erase_settings(ss, backend: str) -> JobSettings:
                        speed_mm_s=float(ss.erase_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip,
                        extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
-                              "sim_speed": float(ss.sim_speed)})
+                              "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
+                              "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
 def _after_run(ss):

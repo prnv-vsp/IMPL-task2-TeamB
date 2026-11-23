@@ -82,7 +82,10 @@ def run_panel(st, *, on_finish=None) -> None:
     """Progress of the current job, refreshed every 0.5 s while it runs. on_finish(status) runs once at the end."""
     ss = st.session_state
 
-    @st.fragment(run_every=0.25 if (current_status(ss) or _Idle).running else None)
+    running = (current_status(ss) or _Idle).running
+    fps = int(ss.get("sim_fps", 10)) if ss.get("run_backend") == "sim" else 4
+
+    @st.fragment(run_every=1.0 / fps if running else None)
     def live():
         status = current_status(ss)
         if status is None:
