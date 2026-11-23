@@ -308,9 +308,11 @@ def pen_settings(ss, backend_name: str) -> JobSettings:
 def station_settings(ss) -> dict:
     return {"held_tool": ss.held_tool, "adapter_mm": ss.adapter_mm, "grasp_force_n": ss.grasp_force,
             "grasp_speed_m_s": ss.grasp_speed, "approach_mm": ss.approach_mm,
-            "slots": {i: ss[f"slot_{i}"] for i in range(1, 5)}, "stand_points": ss.stand_points,
-            "pen_marker": {"id": int(ss.pen_marker_id), "size_mm": float(ss.pen_marker_mm)},
-            "eraser_marker": {"id": int(ss.eraser_marker_id), "size_mm": float(ss.eraser_marker_mm)}}
+            "slots": {i: ss[f"slot_{i}"] for i in range(1, 5)}, "stand_slots": ss.stand_slots, "eraser_pose": ss.eraser_pose,
+            "pen_marker": {"id": int(ss.pen_marker_id), "size_mm": float(ss.pen_marker_mm),
+                           "grasp_below_mm": float(ss.pen_grasp_below_mm)},
+            "eraser_marker": {"id": int(ss.eraser_marker_id), "size_mm": float(ss.eraser_marker_mm),
+                              "grasp_below_mm": float(ss.eraser_grasp_below_mm)}}
 
 
 def _actions(st, stroke_list: StrokeList):

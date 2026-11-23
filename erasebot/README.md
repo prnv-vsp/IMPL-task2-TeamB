@@ -27,7 +27,7 @@ Tests: `.venv/bin/python -m unittest discover -s tests`
 | Drawing | Load or pick an SVG, place and scale it on the board, hatch fills, simulate it, draw it with the pen |
 | Erase | Live camera, rectified board, the detected ink on the board plan (with a faint mm grid), grid cells, eraser path, erase, check, erase the rest |
 | Board | Board size between the ArUco markers, load a calibration YAML, camera check (markers found, rectified image) |
-| Station | Pen stand slots (pens), tool markers (pen cap, eraser), gripper settings |
+| Station | Pen stand slots, calibrated by teaching, a stand marker or the pen-cap marker; eraser found by its marker; gripper settings |
 | Robot | FR3 connection, simulator for *Simulate* (MuJoCo or UI demo), pen force and speeds, setup file, log |
 
 ## Board coordinates
@@ -66,6 +66,6 @@ The mask Wu returns is in image coordinates; the UI warps it onto the board befo
 | `erasebot/drawing/` | SVG pipeline, hatching and pen colours (from DrawBot) |
 | `erasebot/vision/` | ArUco detection, rectification, images for the board view |
 | `erasebot/ui/` | One module per mode, plus shared state and widgets |
-| `erasebot/contracts.py`, `services.py`, `fakes.py`, `pipeline.py`, `board.py` | Interfaces, wiring, fakes, erase steps, board geometry |
+| `erasebot/contracts.py`, `services.py`, `fakes.py`, `pipeline.py`, `board.py`, `station.py` | Interfaces, wiring, fakes, erase steps, board geometry, pen stand calibration |
 | `svg/` | Sample drawings: `impl.svg` (for the video), a 100 mm circle, a filled circle for hatching, IMPL heart, robot face |
 | `tests/` | Unit tests and a UI test of every mode with the fakes |

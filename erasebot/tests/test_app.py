@@ -76,5 +76,19 @@ class AppTests(unittest.TestCase):
         self.assertLess(at.session_state["erase_rest"], 0.2)
 
 
+    def test_station_methods(self):
+        at = self.new()
+        at.session_state["mode"] = "Station"
+        at.run()
+        for method in ("teach", "stand_marker", "pen_marker"):
+            with self.subTest(method=method):
+                at.session_state["stand_method"] = method
+                at.run()
+                self.assertFalse(at.exception, at.exception)
+        button(at, "Locate pen with the camera").click().run()        # fake camera: no pose -> a clear message
+        self.assertFalse(at.exception, at.exception)
+        self.assertTrue(at.warning, "expected a warning about the missing camera pose")
+
+
 if __name__ == "__main__":
     unittest.main()

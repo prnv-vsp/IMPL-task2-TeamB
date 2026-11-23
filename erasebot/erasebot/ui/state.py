@@ -25,7 +25,9 @@ DEFAULTS = {
     "held_tool": "none", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
     "slot_1": DEFAULT_PEN, "slot_2": "empty", "slot_3": "empty", "slot_4": "empty",
     "pen_marker_id": 4, "pen_marker_mm": 11.0, "eraser_marker_id": 5, "eraser_marker_mm": 16.0,
-    "stand_points": None, "stand_source": None,
+    "stand_method": "teach", "stand_slots": {}, "stand_source": None, "eraser_pose": None,
+    "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
+    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
     "sim_backend": "fake", "robot_ip": "172.16.0.2", "camera_source": "fake",
     "log": [], "msg": None,
@@ -38,14 +40,18 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "spacing", "optimize", "pen
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
         "approach_mm", "sim_backend", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
-        "eraser_marker_id", "eraser_marker_mm", "detector_name", "compressor_name", "planner_name", "live_cam")
+        "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
+        "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm", "stand_grasp_h_mm", "pen_grasp_below_mm",
+        "eraser_grasp_below_mm", "teach_slot", "detector_name", "compressor_name", "planner_name", "live_cam")
 
 # Saved in the setup file.
 SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_source", "spacing", "optimize",
                 "pen", "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force",
                 "erase_speed", "px_per_mm", "max_rounds", "adapter_mm", "grasp_force", "grasp_speed", "approach_mm",
                 "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
-                "eraser_marker_id", "eraser_marker_mm", "stand_points", "stand_source", "sim_backend", "robot_ip", "camera_source")
+                "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_slots", "stand_source",
+                "stand_marker_id", "stand_marker_mm", "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm",
+                "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "sim_backend", "robot_ip", "camera_source")
 
 
 def init(ss) -> None:
