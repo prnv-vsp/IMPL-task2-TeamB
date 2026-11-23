@@ -110,10 +110,32 @@ class BoardGeometry:
         height = 1000 * (local[3][1] + local[2][1] - local[0][1] - local[1][1]) / 2
         warnings = []
         off = max(abs(local[k][2]) for k in MARKER_IDS) * 1000
-        if off > 2.0:
+        if off > 2.0 and "touch" not in d:          # after a touch calibration the camera markers may sit off it
             warnings.append(f"Markers are up to {off:.1f} mm off the fitted plane.")
         skew = abs(1000 * (local[1][0] - local[2][0])) + abs(1000 * (local[3][0] - local[0][0]))
         if skew > 5.0:
             warnings.append(f"The markers are not a rectangle ({skew:.0f} mm skew). The UI uses the mean size.")
         return cls(width_mm=round(width, 1), height_mm=round(height, 1), margin_mm=margin_mm,
                    marker_size_mm=marker_size_mm, T_base_drawing=T, source=source, warnings=warnings)
+
+
+REACH_M = 0.80        # tool reach used for planning (FR3 ~0.855 m; Pranav's safety stops at 0.85 m from the base)
+
+
+def reach_circle(g: BoardGeometry, reach_m: float = REACH_M, height_m: float = 0.03):
+    """The reachable part of the board is a disc: the robot's reach sphere (around its base) cut by the plane
+    `height_m` above the board. Returns (cx, cy, r) in UI mm, or None without a calibration / if out of reach."""
+    if g.T_base_drawing is None:
+        return None
+    R, t = g.T_base_drawing[:3, :3], g.T_base_drawing[:3, 3]
+    u, v, h = R.T @ (np.zeros(3) - t)                 # the robot base in the drawing frame (m)
+    dz = h - height_m                                 # base height above the plane the tool moves in
+    if abs(dz) >= reach_m:
+        return None
+    cx, cy = g.from_drawing(u, v)
+    return float(cx), float(cy), float(np.sqrt(reach_m ** 2 - dz ** 2) * 1000)
+
+
+def unreachable(g: BoardGeometry, x_mm, y_mm, reach_m: float = REACH_M) -> bool:
+    c = reach_circle(g, reach_m)
+    return c is not None and np.hypot(x_mm - c[0], y_mm - c[1]) > c[2]

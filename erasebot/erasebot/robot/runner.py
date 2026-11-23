@@ -22,6 +22,7 @@ from .plans import MotionSettings, strokes_plan, work_area_uv
 CONTACT_HEIGHT = 0.001        # m: below this (and pushing) the tool counts as touching the board
 CONTACT_FORCE = 0.3           # N
 STATUS_EVERY = 20             # ticks (ms of robot time) between status updates
+FORCE_HISTORY_S = 15.0        # seconds of force kept for the live plot
 VIEW_FPS = 10                 # sim only: default frame rate of the 3D view in the app
 VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
@@ -42,6 +43,7 @@ class ImpedanceRunner:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._view: bytes | None = None       # sim only: newest 3D view, JPEG
+        self.result = None                     # touch jobs: the TouchResult
 
     # ---------------------------------------------------------------- Runner contract
     def start(self, job: Job) -> None:
@@ -63,7 +65,7 @@ class ImpedanceRunner:
 
     def status(self) -> RunStatus:
         with self._lock:
-            return replace(self._status, log=list(self._status.log))
+            return replace(self._status, log=list(self._status.log), forces=list(self._status.forces))
 
     def stop(self) -> None:
         self._stop.set()
@@ -92,7 +94,9 @@ class ImpedanceRunner:
             config, Board, Safety, run, report, CartesianImpedance = link.core()
             board = link.board_for(job.board, self.backend)
             st = job.settings
-            tool = "eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen"
+            touch = st.extra.get("mode") == "touch"
+            self.result = None
+            tool = st.tool if touch else ("eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen")
             speed = float(st.extra.get("sim_speed", self.speed))
             robot = self._robot(job, tool, board, config)
             s0 = robot.read_state() if self.backend == "sim" else robot.read_once()
@@ -104,15 +108,28 @@ class ImpedanceRunner:
             if self.backend == "real":
                 scale = config.REAL["speed_scale"]
                 ms.speed, ms.travel, ms.vertical = ms.speed * scale, ms.travel * scale, ms.vertical * scale
-            plan = strokes_plan(job.board, board, strokes, s0.ee_pos, s0.ee_rot, ms)
-            u_range, v_range = work_area_uv(job.board, strokes, pad_m=0.03 if tool == "eraser" else 0.0)
+            if touch:
+                from .touch import TouchPlan
+                plan = TouchPlan(job.board, board, s0.ee_pos, s0.ee_rot,
+                                 speed=float(st.extra.get("touch_speed", 0.005)),
+                                 f_contact=float(st.extra.get("touch_contact_n", 1.0)),
+                                 f_stop=float(st.extra.get("touch_stop_n", 3.0)))
+                pts = np.array([job.board.to_drawing(*xy) for _, xy in plan.targets])
+                u_range = (float(pts[:, 0].min()) - 0.03, float(pts[:, 0].max()) + 0.03)
+                v_range = (float(pts[:, 1].min()) - 0.03, float(pts[:, 1].max()) + 0.03)
+            else:
+                plan = strokes_plan(job.board, board, strokes, s0.ee_pos, s0.ee_rot, ms)
+                u_range, v_range = work_area_uv(job.board, strokes, pad_m=0.03 if tool == "eraser" else 0.0)
             safety = Safety(board, u_range=u_range, v_range=v_range)
             if self.backend == "sim":
                 ctrl = CartesianImpedance(s0.q, gain_scale=1.0, ki=config.KI_TRANS)
             else:
                 ctrl = CartesianImpedance(s0.q, gain_scale=config.REAL["gain_scale"], ki=config.REAL["ki"],
                                           rot_gain_scale=config.REAL["rot_gain_scale"])
-            self._log(f"{len(strokes)} strokes, plan {plan.duration:.1f} s, {tool}, {st.force_n:g} N")
+            self._log(f"touch calibration, {len(plan.targets)} points, {tool}, stop at "
+                      f"{st.extra.get('touch_stop_n', 3.0)} N" if touch else
+                      f"{len(strokes)} strokes, plan {plan.duration:.1f} s, {tool}, {st.force_n:g} N")
+            self._update(forces=[])
             self._update(message="running")
 
             tap = _Tap(robot)
@@ -132,7 +149,12 @@ class ImpedanceRunner:
                     return False
                 s = tap.last
                 if s is not None:
-                    f_filt[0] += 0.05 * (abs(float(s.f_ext @ board.normal)) - f_filt[0])
+                    f_now = abs(float(s.f_ext @ board.normal))
+                    f_filt[0] += 0.05 * (f_now - f_filt[0])
+                    if touch:
+                        plan.observe(robot.time(), s.ee_pos, f_now)
+                        if plan.done_at is not None:
+                            return False
                 if i % STATUS_EVERY:
                     return None
                 t = robot.time()
@@ -140,10 +162,21 @@ class ImpedanceRunner:
                 down = h < CONTACT_HEIGHT and f_filt[0] > CONTACT_FORCE
                 if trace is not None:
                     trace.add(x, y, down)
-                k = plan.stroke_at(t)
+                if touch:
+                    k = plan.current_target(t)
+                    got = sum(c is not None for c in plan.contacts)
+                    msg = (f"touching {plan.targets[k][0]} ({got} contacts so far)" if k >= 0
+                           else f"moving ({got}/{len(plan.targets)} contacts)")
+                else:
+                    k = plan.stroke_at(t)
+                    msg = f"stroke {max(k, 0) + 1}/{len(strokes)}"
+                with self._lock:
+                    fh = self._status.forces
+                    fh.append((round(t, 3), round(f_filt[0], 2)))
+                    while fh and fh[0][0] < t - FORCE_HISTORY_S:
+                        fh.pop(0)
                 self._update(progress=min(t / plan.duration, 1.0), tool_xy_mm=(x, y), tool_down=down,
-                             force_n=f_filt[0], stroke_index=max(k, 0) + 1,
-                             message=f"stroke {max(k, 0) + 1}/{len(strokes)}")
+                             force_n=f_filt[0], stroke_index=max(k, 0) + 1, message=msg)
                 if window is not None:
                     if not window.is_running() and t > 5.0:             # closed by the user (after start-up)
                         return False
@@ -169,6 +202,11 @@ class ImpedanceRunner:
                 self._current_view = None
             if trace is not None:
                 trace.flush()
+            if touch and plan.done_at is not None and reason.startswith("stopped"):
+                reason = "done"
+                self.result = plan.result()
+            elif touch:
+                self.result = plan.result()
             if reason.startswith("stopped"):
                 reason = "stopped by the user"
             push = st.force_n if tool == "eraser" else None

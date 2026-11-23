@@ -99,6 +99,7 @@ class RunStatus:
     tool_down: bool = False
     force_n: float | None = None
     log: list[str] = field(default_factory=list)
+    forces: list[tuple[float, float]] = field(default_factory=list)   # (robot time s, force along the normal N)
 
     @property
     def running(self) -> bool:

@@ -6,6 +6,8 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
+
 from .. import drawing as backend
 from .. import services
 from ..contracts import JobSettings
@@ -218,6 +220,12 @@ def page(st, cache_parse, cache_sample):
             st.warning(f"The drawing reaches into the {m:.0f} mm edge margin (markers and board edge).")
         if not board.calibrated:
             st.info("Board not calibrated: the size is entered by hand (Board mode).")
+        else:
+            from ..board import REACH_M, unreachable
+            far = [(x, y) for s in strokes for x, y in s.points[::3] if unreachable(board, x, y)]
+            if far:
+                st.warning(f"Part of the drawing is out of the robot's reach (shaded on the board, more than "
+                           f"{REACH_M * 1000:.0f} mm from the base). Move it towards the robot.")
         if not strokes:
             st.warning("Nothing to draw: no visible strokes found.")
         if not shown and not in_margin and strokes:

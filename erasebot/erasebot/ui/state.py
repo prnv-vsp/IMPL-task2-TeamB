@@ -11,6 +11,7 @@ from ..drawing.strokes import DEFAULT_PEN
 DEFAULTS = {
     # board (Board mode)
     "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0, "auto_size": True, "size_meas": None,
+    "touch_speed_mm": 5.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None,
     "calib_T": None, "calib_source": None, "calib_warnings": [],
     # drawing (Drawing mode)
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
@@ -34,7 +35,8 @@ DEFAULTS = {
 }
 
 # Widget keys whose values must survive a mode switch (Streamlit drops a widget's value when it is not drawn).
-KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "spacing", "optimize", "pen", "keep_colors", "view",
+KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_mm", "touch_contact_n",
+        "touch_stop_n", "safe_touch", "spacing", "optimize", "pen", "keep_colors", "view",
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",

@@ -154,12 +154,14 @@ class Calibration:
         n, d = self.n, self.d
         a, b, c = -n[0] / n[2], -n[1] / n[2], -d / n[2]
         out = {
+            "board": board_section(self.centres_base, n, d),
             "marker_centres_base": {int(i): [float(v) for v in p] for i, p in sorted(self.centres_base.items())},
             "plane_normal_form": {"n": [float(v) for v in n], "d": float(d), "equation": "n . p + d = 0",
                                   "method": method},
             "plane": {"a": float(a), "b": float(b), "c": float(c), "equation": "z = a*x + b*y + c"},
             "residuals_mm": [float(r) for r in self.residuals_mm],
             "triple_planes": [{"markers": [int(MARKER_IDS[k]) for k in t], "n": [float(v) for v in nt],
+                               "d": float(-nt @ self.centres_base[MARKER_IDS[t[0]]]),
                                "angle_to_combined_deg": float(ang), "fourth_marker_off_mm": float(off)}
                               for t, nt, ang, off in self.triples],
             "T_base_drawing": [[float(v) for v in row] for row in self.T_base_drawing],
@@ -169,6 +171,39 @@ class Calibration:
         if self.q is not None:
             out["master_view_joints"] = [float(v) for v in self.q]
         return out
+
+
+def board_section(centres_base: dict, n, d) -> dict:
+    """Yash's "board" section (his tcp_calibration.py reads it): corners = marker centres projected onto the plane,
+    edges 0 -> 1 -> 2 -> 3 -> 0 (vector, length, direction), normal (up, out of the board). Base frame, metres."""
+    n = np.asarray(n, float)
+    P = np.array([centres_base[i] for i in MARKER_IDS], float)
+    proj = P - np.outer(P @ n + d, n)
+    edges = []
+    for k in range(len(MARKER_IDS)):
+        a, b = proj[k], proj[(k + 1) % len(MARKER_IDS)]
+        v = b - a
+        edges.append({"from": int(MARKER_IDS[k]), "to": int(MARKER_IDS[(k + 1) % len(MARKER_IDS)]),
+                      "length": float(np.linalg.norm(v)), "vector": [float(x) for x in v],
+                      "direction": [float(x) for x in v / np.linalg.norm(v)]})
+    return {"frame": "robot base, metres",
+            "corners": {int(i): [float(v) for v in p] for i, p in zip(MARKER_IDS, proj)},
+            "edges": edges, "normal": [float(v) for v in n],
+            "note": "corners = marker centres projected onto the fitted plane; normal points up, out of the board"}
+
+
+def add_board_section(path: Path = CONFIG) -> bool:
+    """Add the "board" section to a calibration file that does not have it yet (same data, nothing re-measured)."""
+    import yaml
+    data = yaml.safe_load(Path(path).read_text())
+    if "board" in data:
+        return False
+    mc = data["marker_centres_base"]
+    centres = {i: np.asarray(mc[i] if i in mc else mc[str(i)], float) for i in MARKER_IDS}
+    pn = data["plane_normal_form"]
+    data = {"board": board_section(centres, pn["n"], pn["d"]), **data}
+    Path(path).write_text(yaml.safe_dump(data, sort_keys=False))
+    return True
 
 
 def calibrate(frames, T_base_camera: np.ndarray, marker_size_mm: float, q=None) -> Calibration:

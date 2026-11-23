@@ -24,6 +24,9 @@
   .erasing .gline { stroke: rgba(22, 24, 27, .07); stroke-width: .3; }
   .erasing .gline.major { stroke: rgba(22, 24, 27, .14); stroke-width: .4; }
   .marker { fill: none; stroke: #9aa0a6; stroke-width: .5; stroke-dasharray: 1.5 1.5; }
+  .noreach { fill: #8a9099; fill-opacity: .18; fill-rule: evenodd; stroke: none; }
+  .reachline { fill: none; stroke: #8a9099; stroke-width: .6; stroke-dasharray: 3 2; }
+  .reachlbl { fill: #6a6f76; }
   .cell { fill: #e0457b; fill-opacity: .10; stroke: #e0457b; stroke-opacity: .35; stroke-width: .3; }
   .epath { fill: none; stroke: #e0457b; stroke-opacity: .16; stroke-linecap: butt; stroke-linejoin: round; }
   .eline { fill: none; stroke: #e0457b; stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; }
@@ -49,6 +52,7 @@
     <rect class="surface" id="surface"></rect>
     <image id="photo" preserveAspectRatio="none"></image>
     <image id="inkImg" preserveAspectRatio="none"></image>
+    <g id="noreach"></g>
     <g id="cells"></g>
     <g id="erase"></g>
     <g id="markers"></g>
@@ -185,6 +189,7 @@ function drawLayers() {
   const L = A.layers || {};
   setImage("photo", L.photo);
   setImage("inkImg", L.ink);
+  drawReach();
   const cg = $("cells"); cg.innerHTML = "";
   (L.cells || []).forEach((r) => cg.append(el("rect", { x: r[0], y: r[1], width: r[2], height: r[3] }, "cell")));
   const eg = $("erase"); eg.innerHTML = "";
@@ -203,6 +208,32 @@ function drawLayers() {
     const r = Math.max(A.board.w, A.board.h) / 110;
     tg.append(el("circle", { cx: L.tool[0], cy: L.tool[1], r }, L.tool[2] ? "toolmark" : "toolmark up"));
   }
+}
+
+/* out of reach: the board minus the disc the robot reaches, with the arc and a label */
+function drawReach() {
+  const g = $("noreach"); g.innerHTML = "";
+  const c = A.reach, { w: W, h: H } = A.board;
+  if (!c) return;
+  const [cx, cy, r] = c;
+  if (cx - r <= 0 && cx + r >= W && cy - r <= 0 && cy + r >= H &&
+      [[0, 0], [W, 0], [0, H], [W, H]].every(([x, y]) => Math.hypot(x - cx, y - cy) <= r)) return;   // all reachable
+  const id = "boardclip";
+  if (!document.getElementById(id)) {
+    const defs = el("defs", {}), cp = el("clipPath", { id }); cp.append(el("rect", {}));
+    defs.append(cp); board.prepend(defs);
+  }
+  const cr = document.querySelector(`#${id} rect`);
+  Object.entries({ x: 0, y: 0, width: W, height: H }).forEach(([k, v]) => cr.setAttribute(k, v));
+  const circle = `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`;
+  const shade = el("path", { d: `M 0 0 H ${W} V ${H} H 0 Z ${circle}`, "clip-path": `url(#${id})` }, "noreach");
+  const arc = el("circle", { cx, cy, r, "clip-path": `url(#${id})` }, "reachline");
+  g.append(shade, arc);
+  // label in the shaded area: the board corner farthest from the reach centre, pulled a bit inside
+  const far = [[0, 0], [W, 0], [0, H], [W, H]].sort((a, b) => Math.hypot(b[0] - cx, b[1] - cy) - Math.hypot(a[0] - cx, a[1] - cy))[0];
+  const fs = Math.max(W, H) / 55, m = Math.max(W, H) * 0.05;
+  const lx = far[0] === 0 ? m : W - m, ly = far[1] === 0 ? m + fs : H - m;
+  g.append(txt(lx, ly, "out of reach", far[0] === 0 ? "start" : "end", fs, "#6a6f76"));
 }
 
 function drawMarkers() {

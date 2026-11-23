@@ -64,7 +64,12 @@ class CalibrationTests(unittest.TestCase):
         self.assertAlmostEqual(w, 450, delta=4)
         self.assertAlmostEqual(h, 300, delta=4)
         import yaml
-        g = BoardGeometry.from_calibration(yaml.safe_dump(cal.to_yaml_dict("test")))   # Pranav's / Yash's format
+        data = cal.to_yaml_dict("test")
+        board = data["board"]                                    # what Yash's tcp_calibration.py reads
+        corners = np.array([board["corners"][i] for i in (0, 1, 2, 3)])
+        self.assertAlmostEqual(board["edges"][0]["length"] * 1000, w, delta=3)
+        np.testing.assert_allclose(corners @ np.array(board["normal"]) + data["plane_normal_form"]["d"], 0, atol=1e-9)
+        g = BoardGeometry.from_calibration(yaml.safe_dump(data))   # Pranav's / Yash's format
         self.assertAlmostEqual(g.width_mm, w, delta=0.2)
 
 
