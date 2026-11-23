@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=EraseBot Studio
+Comment=Draw and erase on the whiteboard with the Franka FR3
+Exec="/home/timo-matuszewski/Schreibtisch/WS2627/Intelligent_Machine_Programming_Lab/Erasing-assignment/IMPL-task2-TeamB/erasebot/start_erasebot.sh"
+Icon=applications-graphics
+Terminal=false
+Categories=Development;
