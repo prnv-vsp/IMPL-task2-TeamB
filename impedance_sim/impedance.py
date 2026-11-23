@@ -6,7 +6,7 @@ import config as C
 from robot_interface import RobotState
 
 
-def _rot_error(R_des: np.ndarray, R: np.ndarray) -> np.ndarray:
+def rot_error(R_des: np.ndarray, R: np.ndarray) -> np.ndarray:
     """Axis-angle vector (base frame) rotating R towards R_des."""
     R_err = R_des @ R.T
     angle = np.arccos(np.clip((np.trace(R_err) - 1) / 2, -1.0, 1.0))
@@ -19,42 +19,54 @@ def _rot_error(R_des: np.ndarray, R: np.ndarray) -> np.ndarray:
 
 
 class CartesianImpedance:
-    def __init__(self, q_nullspace=C.Q_START):
-        self.K = np.diag(np.concatenate([C.K_TRANS, C.K_ROT]))
-        self.D = np.diag(2 * np.sqrt(np.concatenate([C.K_TRANS, C.K_ROT])))
+    def __init__(self, q_nullspace, gain_scale=1.0, ki=C.KI_TRANS, rot_gain_scale=None):
+        rot_scale = gain_scale if rot_gain_scale is None else rot_gain_scale
+        k = np.concatenate([C.K_TRANS * gain_scale, C.K_ROT * rot_scale])
+        self.K = np.diag(k)
+        self.D = np.diag(2 * np.sqrt(k))                  # critical damping (unit mass)
         self.q_ns = np.asarray(q_nullspace, dtype=float)
-        self.k_ns = C.K_NULLSPACE
-        self.f_int = np.zeros(3)          # integral force on translation
+        self.k_ns = C.K_NULLSPACE * gain_scale
+        self.ki = ki
+        self.f_int = np.zeros(3)
         self.tau_prev = None
 
-    def compute(self, s: RobotState, pos_des, R_des, force_des=np.zeros(3)):
-        """Return joint torques for this tick.
+    def compute(self, s: RobotState, pos_des, R_des, push=0.0, normal=None, spring=True):
+        """Joint torques for this tick.
 
-        force_des: extra feed-forward force on the tool (base frame), e.g.
-                   [0, 0, -10] to push 10 N into the board.
+        push:   force (N) pressing INTO the board along -normal.
+        spring: False = gravity/Coriolis compensation only ('float' mode).
         """
+        if self.tau_prev is None:                # ramp from "do nothing", never jump
+            self.tau_prev = s.tau_comp.copy()
+        if not spring:
+            return self._limit(s.tau_comp.copy())
         J = s.jacobian
-        err = np.concatenate([pos_des - s.ee_pos, _rot_error(R_des, s.ee_rot)])
+        err = np.concatenate([pos_des - s.ee_pos, rot_error(R_des, s.ee_rot)])
         vel = J @ s.dq
 
-        # Integral action (anti-windup by clamping). On axes with a commanded
-        # contact force it bleeds off, so only force_des pushes on the board.
-        pushing = np.abs(force_des) > 1e-6
-        self.f_int[~pushing] += C.KI_TRANS * err[:3][~pushing] * C.DT
-        self.f_int[pushing] *= 1.0 - C.DT / C.I_DECAY_TIME
-        self.f_int = np.clip(self.f_int, -C.I_FORCE_MAX, C.I_FORCE_MAX)
+        # Integral on position error (anti-windup by clamping). While pushing,
+        # only the in-plane error is integrated and the normal part fades out,
+        # so only `push` presses on the board.
+        if self.ki > 0:
+            e = err[:3]
+            if push > 0 and normal is not None:
+                e = e - (e @ normal) * normal
+                f_n = (self.f_int @ normal) * normal
+                self.f_int -= f_n * (C.DT / C.I_DECAY_TIME)
+            self.f_int += self.ki * e * C.DT
+            self.f_int = np.clip(self.f_int, -C.I_FORCE_MAX, C.I_FORCE_MAX)
 
         wrench = self.K @ err - self.D @ vel
-        wrench[:3] += force_des + self.f_int
-        tau_task = J.T @ wrench
+        wrench[:3] += self.f_int
+        if push > 0 and normal is not None:
+            wrench[:3] -= push * normal
+        tau = J.T @ wrench
 
         # Nullspace: keep the elbow near q_ns without disturbing the TCP.
-        J_pinv = np.linalg.pinv(J)
-        N = np.eye(7) - J.T @ J_pinv.T
-        tau_ns = N @ (self.k_ns * (self.q_ns - s.q) - 2 * np.sqrt(self.k_ns) * s.dq)
+        N = np.eye(7) - J.T @ np.linalg.pinv(J).T
+        tau += N @ (self.k_ns * (self.q_ns - s.q) - 2 * np.sqrt(self.k_ns) * s.dq)
 
-        tau = tau_task + tau_ns + s.tau_comp
-        return self._limit(tau)
+        return self._limit(tau + s.tau_comp)
 
     def _limit(self, tau):
         # The real FR3 aborts on torque jumps > 1000 Nm/s; enforce it here too.

@@ -1,55 +1,141 @@
-"""Real FR3 backend (pylibfranka) -- SKELETON, NOT TESTED.
+"""Real FR3 backend (pylibfranka).
 
-This file only shows how the real robot maps onto RobotInterface, so that
-impedance.py / trajectory.py run unchanged. It must be filled in and checked
-against the pylibfranka version installed on the lab PC (API names differ
-between versions) before it is ever run on the robot.
+API used (checked against frankarobotics/libfranka main, pylibfranka/src/pylibfranka.cpp):
+    Robot(ip, RealtimeConfig.kEnforce)
+    robot.set_collision_behavior(lower_tau[7], upper_tau[7], lower_f[6], upper_f[6])
+    robot.set_EE(NE_T_EE[16, column-major]) ; robot.set_load(mass, com[3], inertia[9])
+    model = robot.load_model() ; model.coriolis(state) ; model.zero_jacobian(state)
+    active = robot.start_torque_control()
+    state, period = active.readOnce() ; active.writeOnce(Torques(tau)) ; cmd.motion_finished
+    robot.read_once() (no control running) ; robot.stop()
 
-Mapping (libfranka RobotState field -> our RobotState):
-    q, dq           <- state.q, state.dq
-    ee_pos, ee_rot  <- state.O_T_EE (4x4, COLUMN-major, flat 16 values)
-                       NOTE: set the wiping tool's EE offset in Desk so that
-                       O_T_EE is the pad surface (like the sim's 'tcp' site).
-    jacobian        <- model.zero_jacobian(Frame.EndEffector, state) (6x7, column-major)
-    tau_comp        <- model.coriolis(state)   # NOT gravity: robot adds that itself
+NOT confirmed from the docs: whether O_T_EE / zero_jacobian come back flat
+(column-major, like libfranka's std::array) or as 2-D arrays. _as_T / _as_J
+accept every layout and VERIFY it (last row of a transform must be 0 0 0 1),
+and check_robot.py tests it on the robot before anything moves.
 
-Differences vs sim to remember:
-  * Do not add gravity (the FR3 compensates it internally).
-  * Contact force: use state.O_F_ext_hat_K (estimated, base frame) instead of
-    MuJoCoRobot.board_contact_force().
-  * Torque-rate limit (config.DTAU_MAX) and torque limits stay ON.
-  * Set collision thresholds above CONTACT_FORCE, or the reflex will stop the robot.
-  * Start with lower gains than in sim and an E-stop in hand.
+Requirements on the robot side:
+  * Desk: Franka Hand selected as end effector (so NE frame = hand TCP).
+  * FCI activated, brakes open, user stop released.
+  * pylibfranka built against the libfranka version the robot's system needs.
 """
 import numpy as np
 
+import config as C
 from robot_interface import RobotInterface, RobotState
 
 
+def _as_T(x):
+    """4x4 homogeneous transform from whatever pylibfranka returns."""
+    a = np.asarray(x, dtype=float)
+    if a.size != 16:
+        raise ValueError(f"expected 16 values for a transform, got shape {a.shape}")
+    cands = [a.reshape(4, 4, order="F"), a.reshape(4, 4, order="C")] if a.ndim == 1 \
+        else [a.reshape(4, 4), a.reshape(4, 4).T]
+    for T in cands:
+        if np.allclose(T[3], [0, 0, 0, 1], atol=1e-6) and \
+                np.allclose(T[:3, :3].T @ T[:3, :3], np.eye(3), atol=1e-3):
+            return T
+    raise ValueError(f"could not interpret transform layout: {a.ravel()}")
+
+
+def _as_J(x):
+    a = np.asarray(x, dtype=float)
+    if a.shape == (6, 7):
+        return a
+    if a.shape == (7, 6):
+        return a.T
+    if a.size == 42:
+        return a.reshape(6, 7, order="F")          # libfranka std::array: column-major
+    raise ValueError(f"unexpected Jacobian shape {a.shape}")
+
+
+def _colmajor(T):
+    return np.asarray(T, float).reshape(-1, order="F").tolist()
+
+
 class FrankaRobot(RobotInterface):
-    def __init__(self, robot_ip: str):
-        raise NotImplementedError(
-            "FrankaRobot is an untested skeleton. Fill it in on the lab PC "
-            "against the installed pylibfranka version (see module docstring).")
-        # Rough shape (check names against your pylibfranka):
-        # import pylibfranka
-        # self.robot = pylibfranka.Robot(robot_ip)
-        # self.model = self.robot.load_model()
-        # self.ctrl = self.robot.start_torque_control()   # read/write each 1 ms
-        # self._t = 0.0
+    def __init__(self, robot_ip: str, collision_torque=C.REAL["collision_torque"],
+                 collision_force=C.REAL["collision_force"]):
+        import pylibfranka as plf
+        self.plf = plf
+        self.robot = plf.Robot(robot_ip, plf.RealtimeConfig.kEnforce)
+        self.robot.set_collision_behavior(collision_torque[0], collision_torque[1],
+                                          collision_force[0], collision_force[1])
+        # EE = duster pad: hand TCP (NE) + DUSTER_PAD_BELOW_TCP along its z axis.
+        NE_T_EE = np.eye(4)
+        NE_T_EE[2, 3] = C.DUSTER_PAD_BELOW_TCP
+        self.robot.set_EE(_colmajor(NE_T_EE))
+        # Load = duster only (the hand is already known to the robot via Desk).
+        # centre of mass from the FLANGE (set_load's frame): ~middle of the duster
+        com = [0.0, 0.0, C.HAND_TCP_FROM_FLANGE + C.DUSTER_PAD_BELOW_TCP - 0.020]
+        inertia = (np.eye(3) * 1e-5).reshape(-1).tolist()
+        self.robot.set_load(C.DUSTER_MASS, com, inertia)
+        self.model = self.robot.load_model()
+        self.active = None
+        self._t = 0.0
+        self._last_state = None
+        self._need_write = False
+
+    # --- no-motion reads (calibration, checks) -------------------------------
+    def read_once(self):
+        return self._convert(self.robot.read_once())
+
+    def raw_state(self):
+        return self._last_state if self._last_state is not None else self.robot.read_once()
+
+    # --- RobotInterface ------------------------------------------------------
+    def start(self):
+        self.active = self.robot.start_torque_control()
+        self._t = 0.0
 
     def read_state(self) -> RobotState:
-        # state, period = self.ctrl.readOnce(); self._t += period
-        # T = np.array(state.O_T_EE).reshape(4, 4, order="F")
-        # J = np.array(self.model.zero_jacobian(..., state)).reshape(6, 7, order="F")
-        # return RobotState(q=np.array(state.q), dq=np.array(state.dq),
-        #                   ee_pos=T[:3, 3], ee_rot=T[:3, :3], jacobian=J,
-        #                   tau_comp=np.array(self.model.coriolis(state)))
-        raise NotImplementedError
+        state, period = self.active.readOnce()
+        self._t += period.to_sec()
+        self._last_state = state
+        self._need_write = True
+        return self._convert(state)
 
-    def send_torque(self, tau: np.ndarray) -> None:
-        # self.ctrl.writeOnce(pylibfranka.Torques(tau.tolist()))
-        raise NotImplementedError
+    def send_torque(self, tau):
+        self.active.writeOnce(self.plf.Torques(np.asarray(tau, float).tolist()))
+        self._need_write = False
 
-    def time(self) -> float:
-        raise NotImplementedError
+    def time(self):
+        return self._t
+
+    def finish(self):
+        """End the motion: one last command with motion_finished = True."""
+        if self.active is None:
+            return
+        try:
+            if not self._need_write:
+                self.active.readOnce()
+            cmd = self.plf.Torques([0.0] * 7)
+            cmd.motion_finished = True
+            self.active.writeOnce(cmd)
+        except Exception as e:                           # noqa: BLE001
+            print(f"[finish] could not end motion cleanly ({e}); calling robot.stop()")
+            try:
+                self.robot.stop()
+            except Exception:                            # noqa: BLE001
+                pass
+        self.active = None
+
+    def stop(self):
+        self.robot.stop()
+
+    def success_rate(self):
+        s = self._last_state
+        return None if s is None else float(s.control_command_success_rate)
+
+    # ------------------------------------------------------------------------
+    def _convert(self, s) -> RobotState:
+        T = _as_T(s.O_T_EE)
+        F = np.asarray(s.O_F_ext_hat_K, float).ravel()
+        return RobotState(
+            q=np.asarray(s.q, float).ravel(), dq=np.asarray(s.dq, float).ravel(),
+            ee_pos=T[:3, 3].copy(), ee_rot=T[:3, :3].copy(),
+            jacobian=_as_J(self.model.zero_jacobian(s)),
+            tau_comp=np.asarray(self.model.coriolis(s), float).ravel(),   # NO gravity
+            f_ext=F[:3].copy(),
+        )

@@ -1,8 +1,13 @@
-"""All tunable numbers in one place. Units: metres, seconds, newtons, radians."""
+"""All tunable numbers in one place. Units: metres, seconds, newtons, radians.
+
+Values marked  MEASURE  are estimates that must be checked on the real setup.
+"""
 import os
 from pathlib import Path
 
 import numpy as np
+
+HERE = Path(__file__).resolve().parent
 
 # --- Paths -------------------------------------------------------------------
 # FR3 model from MuJoCo Menagerie (downloaded outside the repo, see README).
@@ -10,48 +15,83 @@ FR3_MODEL_DIR = Path(os.environ.get(
     "FR3_MODEL_DIR",
     Path.home() / "franka_models" / "mujoco_menagerie" / "franka_fr3",
 ))
+# Board used by the simulator (same file format as both calibration methods).
+SIM_BOARD_YAML = HERE / "calib" / "sim_board.yaml"
 
 # --- Control loop ------------------------------------------------------------
 DT = 0.001                      # 1 kHz, same as the real FR3 (FCI)
 
-# Franka "ready" pose (same as libfranka examples), EE pointing down.
+# Franka "ready" pose. The sim starts here; the real robot starts wherever it is.
 Q_START = np.array([0.0, -np.pi / 4, 0.0, -3 * np.pi / 4, 0.0, np.pi / 2, np.pi / 4])
 
-# --- Whiteboard (lies flat on the table, robot base at table height z=0) ----
-BOARD_CENTER = np.array([0.50, 0.0])     # x, y of board centre in robot base frame
-BOARD_SIZE = np.array([0.45, 0.60])      # x, y extent
-BOARD_THICKNESS = 0.01
-BOARD_TOP_Z = BOARD_THICKNESS            # board surface height
+# --- Tool: Franka Hand holding the team's duster (cad from Yash's branch) ------
+# The Franka Hand must be selected as end effector in Desk, so the robot's
+# nominal EE (NE) frame is the hand TCP (between the fingertips).
+HAND_TCP_FROM_FLANGE = 0.1034            # Franka Hand, fixed by Franka
+HAND_MASS = 0.73                         # Franka Hand (sim only; Desk knows it on the robot)
+DUSTER_PAD_BELOW_TCP = 0.035             # MEASURE: hand TCP -> pad surface, along tool z
+DUSTER_MASS = 0.03                       # MEASURE: weigh duster + cloth (kg)
+PAD_HALF = 0.0225                        # duster pad 45 x 45 mm (duster.stl), geometry only
+# The cloth does not touch with the whole face. Effective wiped width:
+PAD_CONTACT_WIDTH = 0.035                # MEASURE: width of the wiped trace (m)
+STRIPE_OVERLAP = 0.25                    # fraction each stripe overlaps the previous one
 
-# --- Wiping tool (flange-mounted, measured from documents/wiping_tool.stl) ---
-TOOL_LENGTH = 0.089                      # flange -> pad surface
-PAD_HALF = 0.027                         # pad is ~54 x 54 mm
-PAD_SOLREF = [0.02, 1.5]                 # contact softness (cloth is a bit compliant)
-
-# --- Area to wipe (in base frame, on the board surface) ---------------------
-WIPE_X = (0.40, 0.60)
-WIPE_Y = (-0.15, 0.15)
-STRIPE_SPACING = 0.04                    # < pad width so stripes overlap
+# --- Area to wipe, in the BOARD (drawing) frame -------------------------------
+# Drawing frame (both calibrations): origin = corner 0, x -> corner 1,
+# z = board normal (up, out of the board), y = z cross x (towards corner 3).
+#     3 ---- 2
+#     |      |
+#     0 ---- 1
+WIPE_U = (0.075, 0.375)                  # along drawing x
+WIPE_V = (0.05, 0.25)                    # along drawing y
+STRIPE_SPACING = PAD_CONTACT_WIDTH * (1 - STRIPE_OVERLAP)   # derived, don't edit
 
 # --- Motion ------------------------------------------------------------------
-HOVER_HEIGHT = 0.05                      # above board before touching down
-APPROACH_HEIGHT = 0.03                   # last bit is done slowly...
-APPROACH_SPEED = 0.01                    # ...to avoid an impact spike (m/s)
-PRESS_TIME = 1.0                         # ramp contact force up/down while standing still
-TRAVEL_SPEED = 0.20                      # free-space moves (m/s)
-WIPE_SPEED = 0.12                        # while in contact (m/s)
-CONTACT_FORCE = 10.0                     # desired downward push (N)
+ENTRY_HEIGHT = 0.10                      # height above board when arriving / leaving
+HOVER_HEIGHT = 0.05                      # 'hover' mode traces the zigzag at this height
+APPROACH_HEIGHT = 0.03                   # last bit before touching is done slowly...
+APPROACH_SPEED = 0.01                    # ...at this speed (m/s)
+PRESS_TIME = 1.0                         # ramp push force up/down while standing still
+TRAVEL_SPEED = 0.15                      # free-space moves (m/s)
+WIPE_SPEED = 0.10                        # while in contact (m/s)
+CONTACT_FORCE = 10.0                     # desired push into the board (N)
 
-# --- Cartesian impedance gains -----------------------------------------------
-K_TRANS = np.array([800.0, 800.0, 400.0])   # N/m   (softer in z = board normal)
-K_ROT = np.array([150.0, 150.0, 150.0])     # Nm/rad (stiff: keeps pad flat against friction)
-K_NULLSPACE = 10.0                          # keeps elbow near Q_START
-# Integral on position error: removes the offset joint friction causes with
-# soft springs. Capped, and bled off along z while pushing on the board.
-KI_TRANS = 1500.0                           # N/(m*s)
+# --- Cartesian impedance gains (full values; real robot starts scaled down) ---
+K_TRANS = np.array([800.0, 800.0, 400.0])   # N/m, in BASE frame (z ~ board normal)
+K_ROT = np.array([150.0, 150.0, 150.0])     # Nm/rad
+K_NULLSPACE = 10.0                          # keeps elbow near the start posture
+KI_TRANS = 1500.0                           # integral on position error, N/(m*s); 0 = off
 I_FORCE_MAX = 15.0                          # N, cap on integral force
-I_DECAY_TIME = 0.5                          # s, bleed-off time constant
+I_DECAY_TIME = 0.5                          # s, normal part of integral fades while pushing
 
-# --- Safety-ish limits (mirror the real robot) -------------------------------
+# --- Limits mirrored from the real robot -------------------------------------
 TAU_MAX = np.array([87, 87, 87, 87, 12, 12, 12], dtype=float)  # Nm
-DTAU_MAX = 1.0                           # Nm per 1 ms tick (libfranka examples use 1.0)
+DTAU_MAX = 1.0                           # Nm per 1 ms tick
+
+# --- Software safety (checked every tick, sim and real) ----------------------
+SAFETY = dict(
+    max_force=25.0,          # N, filtered force along board normal
+    max_speed=0.5,           # m/s, pad speed
+    max_track_error=0.10,    # m, pad <-> target distance
+    max_tilt_deg=15.0,       # tool axis vs. target orientation
+    min_height=-0.015,       # m, pad below board surface -> calibration wrong
+    near_board=0.05,         # m, below this height the pad must be over the board...
+    board_margin=0.05,       # ...i.e. inside the wipe area + this margin
+    max_reach=0.85,          # m, from robot base
+)
+
+# --- Real robot ----------------------------------------------------------------
+# Bring-up defaults. NOTE from sim: LOWER translational gains made tracking
+# worse (joint friction holds a soft spring 2-3 cm off target) AND made
+# corner force spikes bigger. So: moderate translation, full rotation (keeps
+# the pad flat), half speed, integral off until 'hold' shows the real offset.
+REAL = dict(
+    gain_scale=0.5,          # translational stiffness scale (1.0 = K_TRANS)
+    rot_gain_scale=1.0,      # rotational stiffness scale (1.0 = K_ROT)
+    speed_scale=0.5,         # all trajectory speeds
+    ki=0.0,                  # integral gain; sim value is KI_TRANS = 1500
+    # set_collision_behavior: [lower, upper]. Upper = robot's own reflex.
+    # Kept ABOVE our software force limit so our checks stop it first.
+    collision_torque=([20.0] * 7, [40.0] * 7),
+    collision_force=([20.0] * 6, [40.0] * 6),
+)

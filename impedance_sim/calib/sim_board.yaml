@@ -1,0 +1,54 @@
+marker_centres_base:
+  0:
+  - 0.15
+  - -0.55
+  - -0.01
+  1:
+  - 0.6
+  - -0.55
+  - -0.01
+  2:
+  - 0.6
+  - -0.25
+  - -0.01
+  3:
+  - 0.15
+  - -0.25
+  - -0.01
+plane_normal_form:
+  n:
+  - 0.0
+  - 0.0
+  - 1.0
+  d: 0.01
+  equation: n . p + d = 0
+  method: 'simulation: Yash''s sim marker layout (exact, no measurement)'
+plane:
+  a: -0.0
+  b: -0.0
+  c: -0.01
+  equation: z = a*x + b*y + c
+residuals_mm:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+T_base_drawing:
+- - 1.0
+  - 0.0
+  - 0.0
+  - 0.15
+- - 0.0
+  - 1.0
+  - 0.0
+  - -0.55
+- - 0.0
+  - 0.0
+  - 1.0
+  - -0.01
+- - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+method: 'simulation: Yash''s sim marker layout (exact, no measurement)'
+stamp: '2026-11-23 13:13:36'

@@ -1,66 +1,122 @@
-# Impedance control test sim (FR3 + MuJoCo)
+# Impedance-controlled wiping: sim + real FR3
 
-Simulated Franka FR3 wiping a flat whiteboard with Cartesian impedance control.
-Used to develop and tune the controller on a laptop before running on the real
-robot (lab PC with RT kernel + pylibfranka).
+Cartesian impedance control that wipes a rectangle on a calibrated whiteboard
+with the duster held in the Franka Hand. **One code path** for the simulator and
+the real robot: same plans, controller, 1 kHz loop and safety checks; only the
+robot backend differs.
 
-## Setup (once per machine)
-
-1. Python ≥ 3.10 environment with `mujoco`, `numpy`, `matplotlib`
-   (any env works: conda/micromamba, venv, …):
-   ```bash
-   pip install mujoco numpy matplotlib
-   ```
-2. FR3 model from MuJoCo Menagerie, stored **outside the repo**:
-   ```bash
-   mkdir -p ~/franka_models && cd ~/franka_models
-   git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git
-   cd mujoco_menagerie && git sparse-checkout set franka_fr3
-   ```
-   Different location? `export FR3_MODEL_DIR=/path/to/franka_fr3`
-
-## Run
-
-```bash
-cd impedance_sim
-python run_sim.py              # 3D viewer, real time (~55 s)
-python run_sim.py --headless   # no window, ~5 s
-python run_sim.py --plot       # also saves logs/wipe_test.png
+```
+board calibration YAML ──> board.py ──> trajectory.py ──┐
+  (camera: Yash, or manual 4-point)                      ├─> control_loop.py ──> robot_interface
+config.py ──> impedance.py ──────────────────────────────┘     (+ safety)       ├─ sim_robot.py   (MuJoCo)
+                                                                                └─ franka_robot.py (pylibfranka)
 ```
 
 ## Files
+| File | What |
+|---|---|
+| `config.py` | Every number. Lines marked **MEASURE** must be checked on the real setup |
+| `board.py` | Board frame from a calibration YAML (Yash's format); plane fit |
+| `trajectory.py` | Board-frame plans: `hover`, `wipe`, `hold` probe; min-jerk timing |
+| `impedance.py` | Cartesian impedance + nullspace + integral (bleeds off along the normal while pushing) |
+| `control_loop.py` | The shared 1 kHz loop + per-tick safety checks + clean finish |
+| `franka_robot.py` | Real FR3 backend (pylibfranka API checked against libfranka `main`) |
+| `run_real.py` | **Run on the robot** (modes `float / hold / hover / wipe`) |
+| `check_robot.py` | Pre-flight, **read only, never moves** |
+| `calibrate_manual.py` | Backup calibration: touch 4 corners with the pad (no camera) |
+| `run_sim.py` | Same modes in MuJoCo with a viewer |
+| `tests/` | Laptop tests + a **fake pylibfranka** (MuJoCo underneath) to run the real-robot scripts without a robot |
 
-| File | What | Runs on real robot? |
+## Board calibration: two options, same file format
+Both write `T_base_drawing` (origin corner 0, x → corner 1, z = board normal):
+```
+3 ---- 2
+|      |
+0 ---- 1
+```
+1. **Camera (Yash, ArUco + D435):** `student_work_group_B/yash/calibration_real.py` → `board_calibration.yaml`.
+   Needs ROS 2 + franka_ros2 on the lab PC; **stop the ROS launch before running ours** (one FCI client at a time).
+2. **Manual (backup):** guiding mode, pad flat on each corner, press Enter:
+   ```bash
+   python calibrate_manual.py --ip IP                                   # -> calib/board_manual.yaml
+   python calibrate_manual.py --ip IP --compare board_calibration.yaml  # also compare with the camera
+   ```
+   A constant height difference between the two means `DUSTER_PAD_BELOW_TCP` is wrong.
+
+The wipe area (`WIPE_U`, `WIPE_V`) is given in board coordinates (metres from corner 0)
+and is the area that ends up clean: the path is inset by half the **effective contact width**
+(`PAD_CONTACT_WIDTH`, tunable; the cloth touches with less than the 45 mm pad), and stripes
+overlap by `STRIPE_OVERLAP`.
+
+## On the lab PC
+
+### Once
+- `pip install pylibfranka` **matching the libfranka version the robot's system
+  needs** (check the system version in Desk against Franka's compatibility table;
+  Yash built against libfranka 0.20.4).
+- `pip install numpy pyyaml matplotlib`. (`mujoco` is only needed for the sim/tests.)
+- User in the `realtime` group (the loop asks for SCHED_FIFO; it prints whether it got it).
+
+### Every session
+Desk: **Franka Hand selected as end effector**, FCI on, brakes open. Duster closed in
+the gripper. Someone holds the external stop. Then, in this order:
+
+| # | Command | Moves? | Look for |
+|---|---|---|---|
+| 0 | `python tests/test_all.py` | no | ALL PASSED (on the lab PC too) |
+| 1 | `python check_robot.py --ip IP --calib CALIB` | **no** | `layout conversion OK`, external force ~0 N, sensible pad height |
+| 2 | `python check_robot.py --ip IP --guide-test` (move arm by hand) | by hand | Jacobian mismatch < 20 % |
+| 3 | `python run_real.py --ip IP --mode float` | floats | `control_command_success_rate` ≥ 0.95, compute max < ~300 µs |
+| 4 | `python run_real.py --ip IP --mode hold` | 5 cm up/down | resting offset; > 5 mm → add `--ki 1500` from now on |
+| 5 | guide arm ~20 cm above the board, then `--mode hover --calib CALIB` | 5 cm above board | pad follows the zigzag without touching |
+| 6 | `--mode wipe --calib CALIB --force 3` | light contact | force ≈ 3 N, no safety stop |
+| 7 | `--mode wipe --calib CALIB --force 10 --gain-scale 1.0 --ki 1500 --speed-scale 1.0` | full | force ≈ 10 N |
+
+Every run saves `logs/real_<mode>_<time>.npz` + `.png`. `python plotting.py <file.npz>` re-plots.
+`run_real.py` refuses to move if the pad is < 3 cm above the board, the entry point is
+> 60 cm away, or the tool is > 45° from pointing down. `--mode wipe` requires an explicit `--force`.
+
+### Safety (every 1 ms, sim and real)
+Stops the motion cleanly (`motion_finished`) on: force along the normal > 25 N (20 ms filtered),
+pad > 15 mm below the board surface, pad near the board but outside the wipe area,
+speed > 0.5 m/s, tracking error > 10 cm, tilt > 15°, reach > 0.85 m, Ctrl-C, or any exception.
+The robot's own collision reflex is set above that (40 N) as a backup.
+
+## Bring-up defaults: why not "very low gains"?
+Sim result (3 N push): lowering translational stiffness made the pad wipe **2–3 cm off
+target** (joint friction holds a soft spring) **and** raised corner force spikes.
+Defaults are therefore: translation × 0.5, rotation × 1.0 (keeps the pad flat), half
+speed, integral off until `hold` shows the real friction offset. Sim friction is not
+real friction, so step 4 decides.
+
+| Sim, 3 N push, half speed | tracking (mean) | peak force |
 |---|---|---|
-| `config.py` | All numbers: board/wipe area, speeds, force, gains | ✅ same |
-| `trajectory.py` | Zigzag wipe path + min-jerk timing (no path planning needed) | ✅ same |
-| `impedance.py` | Cartesian impedance controller (torques) | ✅ same |
-| `robot_interface.py` | Swap layer: `read_state()` / `send_torque()` | ✅ same |
-| `sim_robot.py` | MuJoCo backend: FR3 + tool + board | sim only |
-| `franka_robot.py` | pylibfranka backend — **untested skeleton** | to be filled in on lab PC |
-| `run_sim.py` | Runs the test, prints metrics, plots | sim only |
+| gain 0.3, no integral | 28 mm | 13.9 N |
+| gain 1.0, no integral | 10 mm | 8.7 N |
+| gain 1.0, integral 1500 | **1.5 mm** | 8.9 N |
 
-## Current results (`--headless`)
+## On a laptop
+```bash
+python run_sim.py --mode wipe                    # viewer
+python run_sim.py --mode hover --headless --plot
+python tests/test_all.py
+# the real-robot scripts, against the fake pylibfranka (MuJoCo):
+python run_real.py --fake-robot --mode wipe --calib calib/sim_board.yaml --force 10 --yes
+FAKE_FRANKA_VIEW=1 python run_real.py --fake-robot --mode hover --calib calib/sim_board.yaml --yes
+python check_robot.py --fake-robot --calib calib/sim_board.yaml
+```
+Setup: Python with `mujoco numpy matplotlib pyyaml`, plus the FR3 model:
+```bash
+mkdir -p ~/franka_models && cd ~/franka_models
+git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git
+cd mujoco_menagerie && git sparse-checkout set franka_fr3
+```
+`calib/sim_board.yaml` = Yash's simulated marker layout (board on the robot's right, surface z = −10 mm).
 
-- Tracking error ≈ 5 mm mean
-- Wiping force ≈ 9.8 N mean for a 10 N target (20 ms averaged)
-- Peak force ≈ 19 N (touchdown is slow + force ramped while standing still)
-
-## Things learned while tuning (relevant for the real robot too)
-
-- **Joint friction** makes soft impedance springs stall ~1–2 cm off target →
-  small capped integral term on position error. It bleeds off along z while
-  pushing so only the commanded force presses on the board.
-- **Touch down slowly with zero force, then ramp force while standing still.**
-  Ramping force in the air caused a 50–150 N impact.
-- **High rotational stiffness** (150 Nm/rad) keeps the pad flat; friction otherwise tilts it ~5°.
-- **Known:** force dips briefly at stripe corners (pad reverses direction).
-- Raw MuJoCo contact force flickers every 1 ms; compare the 20 ms average
-  (the real FR3's `O_F_ext_hat_K` is an estimate, not a raw sensor).
-
-## Model assumptions to check on the real setup
-
-- Board lies flat at robot base height; centre at (0.50, 0.0) m. **Measure the real one.**
-- Tool modelled as flange-mounted, 89 mm long, 54×54 mm pad (from `documents/wiping_tool.stl`).
-  If it's actually held by the Franka Hand, adjust `TOOL_LENGTH` and the tool mass.
-- Pad friction 0.3 is a guess.
+## Not verified without the robot
+- pylibfranka's array layouts: handled for every layout and **checked** (`check_robot.py`),
+  but not seen on hardware.
+- Python 1 kHz timing on the lab PC (WSL laptop: median 75 µs, rare OS spikes > 1 ms).
+- `O_F_ext_hat_K` sign: safety uses the magnitude along the normal, so the sign doesn't matter.
+- Tool numbers (`DUSTER_PAD_BELOW_TCP`, `DUSTER_MASS`, `PAD_CONTACT_WIDTH`): **MEASURE**.
+- The gripper is not controlled here: close it on the duster before running.

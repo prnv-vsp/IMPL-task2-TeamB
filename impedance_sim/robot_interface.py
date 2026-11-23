@@ -13,12 +13,14 @@ import numpy as np
 class RobotState:
     q: np.ndarray           # (7,) joint angles
     dq: np.ndarray          # (7,) joint velocities
-    ee_pos: np.ndarray      # (3,) tool-centre-point position, base frame
-    ee_rot: np.ndarray      # (3,3) TCP orientation, base frame
+    ee_pos: np.ndarray      # (3,) pad centre (tool-centre-point), base frame
+    ee_rot: np.ndarray      # (3,3) TCP orientation, base frame (z = tool axis)
     jacobian: np.ndarray    # (6,7) [linear; angular] TCP Jacobian, base frame
     tau_comp: np.ndarray    # (7,) torque the controller must ADD itself
                             #   sim:  gravity + Coriolis
                             #   real: Coriolis only (robot adds gravity)
+    f_ext: np.ndarray       # (3,) external force on the tool, base frame
+                            #   sim: contact force; real: O_F_ext_hat_K (estimate)
 
 
 class RobotInterface(ABC):
@@ -33,3 +35,9 @@ class RobotInterface(ABC):
     @abstractmethod
     def time(self) -> float:
         """Seconds since control started."""
+
+    def start(self) -> None:
+        """Begin torque control (real robot: start_torque_control)."""
+
+    def finish(self) -> None:
+        """End torque control cleanly (real robot: motion_finished)."""

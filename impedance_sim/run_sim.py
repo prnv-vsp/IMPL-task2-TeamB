@@ -1,8 +1,9 @@
-"""Run the wiping test in MuJoCo.
+"""Run a mode in MuJoCo (same plans, controller, loop and safety as run_real.py).
 
-    python run_sim.py              # with 3D viewer, real-time
-    python run_sim.py --headless   # no window, as fast as possible
-    python run_sim.py --plot       # also save logs/wipe_test.png
+    python run_sim.py                     # wipe, 3D viewer, real time
+    python run_sim.py --mode hover        # float | hold | hover | wipe
+    python run_sim.py --headless --plot   # fast, saves logs/sim_<mode>.png
+    python run_sim.py --calib some_board.yaml   # any calibration file
 """
 import argparse
 import time
@@ -11,105 +12,95 @@ from pathlib import Path
 import numpy as np
 
 import config as C
+from board import Board
+from control_loop import report, run
 from impedance import CartesianImpedance
 from sim_robot import MuJoCoRobot
-from trajectory import wipe_trajectory
+from trajectory import board_plan, hold_plan, probe_plan
 
 LOG_DIR = Path(__file__).parent / "logs"
 
 
-def smooth(x, ms=20):
-    """Raw MuJoCo contact force flickers at 1 ms; the real FR3's external
-    force estimate is smoothed, so compare against a ~20 ms moving average."""
-    return np.convolve(x, np.ones(ms) / ms, mode="same")
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--mode", default="wipe", choices=["float", "hold", "hover", "wipe"])
+    p.add_argument("--calib", default=str(C.SIM_BOARD_YAML))
+    p.add_argument("--gain-scale", type=float, default=1.0)
+    p.add_argument("--ki", type=float, default=C.KI_TRANS)
+    p.add_argument("--rot-gain-scale", type=float, default=1.0)
+    p.add_argument("--speed-scale", type=float, default=1.0)
+    p.add_argument("--force", type=float, default=C.CONTACT_FORCE)
+    p.add_argument("--seconds", type=float, default=5.0, help="float/hold duration")
+    p.add_argument("--headless", action="store_true")
+    p.add_argument("--plot", action="store_true")
+    a = p.parse_args()
 
-
-def run(headless: bool):
-    robot = MuJoCoRobot()
-    ctrl = CartesianImpedance()
-
+    board = Board.load(a.calib)
+    robot = MuJoCoRobot(board)
     s0 = robot.read_state()
-    R_des = s0.ee_rot.copy()               # keep the start orientation (tool down)
-    traj = wipe_trajectory(s0.ee_pos)
-    print(f"Trajectory: {len(traj.segments)} segments, {traj.duration:.1f} s")
+    ctrl = CartesianImpedance(s0.q, gain_scale=a.gain_scale, ki=a.ki, rot_gain_scale=a.rot_gain_scale)
+    if a.mode == "float":
+        plan = hold_plan(s0.ee_pos, s0.ee_rot, a.seconds)
+    elif a.mode == "hold":
+        plan = probe_plan(s0.ee_pos, s0.ee_rot, a.seconds)
+    else:
+        plan = board_plan(board, s0.ee_pos, s0.ee_rot, a.mode, push=a.force, speed_scale=a.speed_scale)
+    print(f"mode {a.mode}: {len(plan.segments)} segments, {plan.duration:.1f} s, board from {a.calib}")
 
-    viewer = None
-    if not headless:
+    on_tick, viewer = None, None
+    if not a.headless:
         import mujoco.viewer
         viewer = mujoco.viewer.launch_passive(robot.model, robot.data)
+        t_wall0 = time.perf_counter()
 
-    log = []
-    t_wall0 = time.perf_counter()
-    while robot.time() < traj.duration + 1.0:
-        s = robot.read_state()
-        pos_des, f_des = traj.sample(robot.time())
-        tau = ctrl.compute(s, pos_des, R_des, force_des=np.array([0, 0, -f_des]))
-        robot.send_torque(tau)
-
-        log.append([robot.time(), *s.ee_pos, *pos_des, f_des,
-                    robot.board_contact_force()])
-
-        if viewer is not None:
+        def on_tick(i):
             if not viewer.is_running():
-                break
-            if len(log) % 16 == 0:             # ~60 fps
+                return False
+            if i % 16 == 0:
                 viewer.sync()
                 lag = robot.time() - (time.perf_counter() - t_wall0)
                 if lag > 0:
                     time.sleep(lag)
+
+    log, reason = run(robot, plan, ctrl, board, spring=(a.mode != "float"), on_tick=on_tick)
     if viewer is not None:
         viewer.close()
-    return np.array(log)
+    print(f"result: {reason}")
+    print(report(log, board, a.force if a.mode == "wipe" else None))
+    if a.plot:
+        plot(log, board, a.mode)
 
 
-def report(log):
-    t, pos, des, f_des = log[:, 0], log[:, 1:4], log[:, 4:7], log[:, 7]
-    f_meas = smooth(log[:, 8])
-    err = np.linalg.norm(pos - des, axis=1) * 1000
-    wiping = f_des > 0.99 * C.CONTACT_FORCE
-    print(f"Tracking error   mean {err.mean():.1f} mm, max {err.max():.1f} mm")
-    if wiping.any():
-        fw = f_meas[wiping]
-        xy_err = np.linalg.norm((pos - des)[wiping, :2], axis=1) * 1000
-        print(f"While wiping     force mean {fw.mean():.1f} N (target "
-              f"{C.CONTACT_FORCE:.0f}), std {fw.std():.1f}, min {fw.min():.1f}, max {fw.max():.1f}")
-        print(f"                 in-plane error mean {xy_err.mean():.1f} mm")
-    print(f"Peak force overall {f_meas.max():.1f} N (incl. touchdown)")
-
-
-def plot(log):
+def plot(log, board, mode):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    t = log[:, 0]
+    t = log["t"]
+    h = np.array([board.height(p) for p in log["pos"]]) * 1000
+    h_d = np.array([board.height(p) for p in log["target"]]) * 1000
+    f = np.abs(log["f_ext"] @ board.normal)
     fig, ax = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
-    for i, n in enumerate("xyz"):
-        ax[0 if i < 2 else 1].plot(t, log[:, 1 + i], label=f"{n} actual")
-        ax[0 if i < 2 else 1].plot(t, log[:, 4 + i], "--", label=f"{n} desired")
-    ax[0].set_ylabel("x, y (m)")
-    ax[1].set_ylabel("z (m)")
-    ax[2].plot(t, log[:, 7], "--", label="desired")
-    ax[2].plot(t, log[:, 8], color="0.85", lw=0.5, label="raw contact (1 ms)")
-    ax[2].plot(t, smooth(log[:, 8]), label="measured, 20 ms avg")
-    ax[2].set_ylabel("normal force (N)")
+    ax[0].plot(t, h, label="pad")
+    ax[0].plot(t, h_d, "--", label="target")
+    ax[0].set_ylabel("height above board (mm)")
+    ax[0].set_ylim(-5, 120)
+    ax[1].plot(t, f, color="0.85", lw=0.5, label="raw (1 ms)")
+    ax[1].plot(t, np.convolve(f, np.ones(20) / 20, mode="same"), label="20 ms avg")
+    ax[1].plot(t, log["push"], "k--", label="asked")
+    ax[1].set_ylabel("normal force (N)")
+    ax[2].plot(t, np.linalg.norm(log["pos"] - log["target"], axis=1) * 1000, label="tracking error")
+    ax[2].set_ylabel("mm")
     ax[2].set_xlabel("time (s)")
-    for a in ax:
-        a.legend(loc="upper right", fontsize=8)
-        a.grid(alpha=0.3)
+    for x in ax:
+        x.legend(fontsize=8, loc="upper right")
+        x.grid(alpha=0.3)
     fig.tight_layout()
     LOG_DIR.mkdir(exist_ok=True)
-    out = LOG_DIR / "wipe_test.png"
+    out = LOG_DIR / f"sim_{mode}.png"
     fig.savefig(out, dpi=110)
-    print(f"Plot saved to {out}")
+    print(f"plot: {out}")
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("--headless", action="store_true")
-    p.add_argument("--plot", action="store_true")
-    a = p.parse_args()
-    log = run(a.headless)
-    report(log)
-    if a.plot:
-        plot(log)
+    main()
