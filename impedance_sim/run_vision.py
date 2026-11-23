@@ -25,6 +25,7 @@ from erasebot.board import BoardGeometry                     # noqa: E402
 from erasebot.contracts import CameraFrame                   # noqa: E402
 from erasebot.pipeline import analyse                        # noqa: E402
 from erasebot.vision.ink_grid import BoxGridCompressor, DarkInkDetector, draw_grid, row_sweeps  # noqa: E402
+from erasebot.trajectory import plan_erase_path                         # noqa: E402
 
 import config as C                                           # noqa: E402
 from board import Board                                      # noqa: E402
@@ -108,18 +109,28 @@ def main():
         print(f"grid: {cols} x {rows} cells of {grid.cell_mm:.0f} mm (eraser {eraser_mm:.0f} mm), "
               f"{int(grid.occupied.sum())} cells = 1, {len(sweeps)} sweeps; "
               f"real ink inside cells = 1: {truth_covered(robot, geo, grid):.1%}")
+
+        # Your EraseBot trajectory: shortest ordered visit of every dirty grid cell.
+        cell_path = plan_erase_path(grid.occupied)
+        pts_mm = [(grid.origin_mm[0] + (i + 0.5) * grid.cell_mm,
+                   grid.origin_mm[1] + (j + 0.5) * grid.cell_mm)
+                  for i, j in cell_path]
+        sweeps = list(zip(pts_mm[:-1], pts_mm[1:]))
+        if len(pts_mm) == 1:
+            sweeps = [(pts_mm[0], pts_mm[0])]
+
         save("2_grid.png", draw_grid(res.view.image, res.view.mask, PX_PER_MM, grid, sweeps,
                                      title=f"{cols} x {rows} cells, {grid.cell_mm:.0f} mm"))
 
-        # 3. wipe the sweeps (pad stays pressed from one sweep to the next)
-        pts = [geo.to_drawing(*pt) for ab in sweeps for pt in ab]
+        # 3. wipe the planned cell path (pad stays pressed between consecutive points)
+        pts = [geo.to_drawing(*pt) for pt in pts_mm]
         u = [q[0] for q in pts]
         v = [q[1] for q in pts]
         s = robot.read_state()
         plan = board_plan(board, s.ee_pos, s.ee_rot, "wipe", push=a.force, pts=pts)
         safety = Safety(board, u_range=(min(u), max(u)), v_range=(min(v), max(v)))
         ink0 = robot.ink_fraction(*_uv_box(geo, grid))
-        print(f"wiping {len(sweeps)} sweeps ({plan.duration:.1f} s)")
+        print(f"wiping {len(cell_path)} planned cells ({plan.duration:.1f} s)")
         reason = move(robot, plan, board, on_tick, safety=safety)
         print(f"wipe: {reason}")
         if reason != "done":
