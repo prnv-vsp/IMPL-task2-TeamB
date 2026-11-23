@@ -92,7 +92,7 @@ def _erase_settings(ss, backend: str) -> JobSettings:
 
 def _after_run(ss):
     def done(status):
-        if status.state == "done" and ss.get("run_name", "").startswith("Erase"):
+        if status.state == "done" and ss.get("run_name", "").startswith("Erase"):    # check right away
             _check(ss)
     return done
 
@@ -111,14 +111,14 @@ def _sidebar(st):
         c2.number_input("Speed (mm/s)", 10.0, 200.0, step=5.0, key="erase_speed")
         st.number_input("Rounds at most", 1, 10, step=1, key="max_rounds",
                         help="How often Erase the rest is offered before giving up.")
-        st.subheader("Detection")
-        st.number_input("Board raster (px/mm)", 0.5, 5.0, step=0.5, key="px_per_mm",
-                        help="Resolution of the rectified board image.")
-        c1, c2, c3 = st.columns(3)
-        c1.selectbox("Ink", list(services.DETECTORS), key="detector_name", help="Ink detector (Wu).")
-        c2.selectbox("Grid", list(services.COMPRESSORS), key="compressor_name", help="Grid compression (Wu).")
-        c3.selectbox("Planner", list(services.PLANNERS), key="planner_name", help="Eraser path (Kai).")
         st.toggle("Live camera", key="live_cam")
+        with st.expander("Developer: team parts"):
+            st.number_input("Board raster (px/mm)", 0.5, 5.0, step=0.5, key="px_per_mm",
+                            help="Resolution of the rectified board image.")
+            c1, c2, c3 = st.columns(3)
+            c1.selectbox("Ink", list(services.DETECTORS), key="detector_name", help="Ink detector (Wu).")
+            c2.selectbox("Grid", list(services.COMPRESSORS), key="compressor_name", help="Grid compression (Wu).")
+            c3.selectbox("Planner", list(services.PLANNERS), key="planner_name", help="Eraser path (Kai).")
 
 
 def _camera_card(st, board):
@@ -178,13 +178,11 @@ def page(st):
                   disabled=after is None or not ss.get("erase_rest") or not rounds_left,
                   help="Plan a new path over the ink that is still there.")
         has_path = bool(path and path.strokes)
-        e1, e2, e3 = st.columns([1, 1, 1.3], vertical_alignment="bottom")
-        e1.button("3 · Simulate (MuJoCo)", on_click=widgets.start_job, disabled=not has_path,
-                  width="stretch", args=(ss, path, _erase_settings(ss, "sim"), "Erase (simulation)"))
-        e2.button("3 · Preview run (UI demo)", on_click=widgets.start_job, disabled=not has_path,
-                  width="stretch", args=(ss, path, _erase_settings(ss, "fake"), "Erase (UI demo)"),
-                  help="Wipes the simulated board in the UI demo, then checks automatically.")
-        with e3:
+        e1, e2 = st.columns([1, 1.3], vertical_alignment="bottom")
+        e1.button("3 · Simulate", on_click=widgets.start_job, disabled=not has_path, width="stretch",
+                  args=(ss, path, _erase_settings(ss, ss.sim_backend), "Erase (simulation)"),
+                  help=f"Wipes in the {services.BACKENDS[ss.sim_backend]} (set in Robot mode), then checks.")
+        with e2:
             st.checkbox("Area clear, hand on the external stop", key="safe_erase")
             st.button("3 · Erase on the robot", type="primary", on_click=widgets.start_job,
                       disabled=not has_path or not ss.get("safe_erase"), width="stretch",

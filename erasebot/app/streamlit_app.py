@@ -60,7 +60,7 @@ left, mid, right = st.columns([1.5, 3, 1.6], vertical_alignment="center")
 left.markdown('<div class="eb-title">Erase<span class="bot">Bot</span> Studio</div>', unsafe_allow_html=True)
 mid.segmented_control("Mode", MODES, key="mode", label_visibility="collapsed")
 board = state.board(ss)
-chips = [f"Robot: {services.BACKENDS[ss.backend]}",
+chips = [f"Simulate: {services.BACKENDS[ss.sim_backend]}",
          f"Board: {board.width_mm:.0f} × {board.height_mm:.0f} mm" + ("" if board.calibrated else " (not calibrated)")]
 right.markdown('<div style="text-align:right">' + "".join(f'<span class="status">{c}</span>' for c in chips)
                + "</div>", unsafe_allow_html=True)

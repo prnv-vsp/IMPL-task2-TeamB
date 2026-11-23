@@ -1,4 +1,4 @@
-"""Robot mode: backend (UI demo, MuJoCo, real FR3), pen motion settings, camera, setup file, current job."""
+"""Robot mode: FR3 connection, which simulator Simulate uses, pen motion settings, camera, setup file, job."""
 from __future__ import annotations
 
 import json
@@ -10,8 +10,8 @@ from . import state, widgets
 
 def _check(ss):
     try:
-        services.runner(ss.backend, state.board(ss))
-        ss.msg = ("success", f"{services.BACKENDS[ss.backend]} is ready.")
+        services.runner("real", state.board(ss))
+        ss.msg = ("success", f"FR3 at {ss.robot_ip} is ready.")
     except services.NotAvailable as exc:
         ss.msg = ("warning", str(exc))
 
@@ -39,11 +39,13 @@ def page(st):
     ss = st.session_state
     with st.sidebar:
         st.subheader("Robot")
-        busy = services.busy() is not None
-        st.radio("Backend", list(services.BACKENDS), key="backend", format_func=services.BACKENDS.get,
-                 disabled=busy, help="Where the Run buttons go is shown on each button; this is the default for checks.")
         st.text_input("FR3 IP", key="robot_ip", help="Desk: FCI on, brakes open, Franka Hand set as end effector.")
-        st.button("Check", on_click=_check, args=(ss,), width="stretch")
+        st.button("Check connection", on_click=_check, args=(ss,), width="stretch")
+        st.subheader("Simulate")
+        st.radio("Simulate buttons run in", [k for k in services.BACKENDS if k != "real"], key="sim_backend",
+                 format_func=services.BACKENDS.get, disabled=services.busy() is not None,
+                 help="MuJoCo: the real control loop with physics. UI demo: plays the path back in the app only, "
+                      "for trying the UI without the simulator.")
         st.subheader("Camera")
         st.selectbox("Camera", list(services.CAMERAS), key="camera_source", format_func=services.CAMERAS.get)
         st.subheader("Setup file")

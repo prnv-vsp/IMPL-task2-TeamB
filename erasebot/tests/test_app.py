@@ -45,13 +45,15 @@ class AppTests(unittest.TestCase):
         for label in at.selectbox(key="sample").options:
             at.selectbox(key="sample").select(label).run()
             self.assertFalse(at.exception, f"{label}: {at.exception}")
-        button(at, "Preview run (UI demo)").click().run()
+        button(at, "Simulate").click().run()
         self.assertFalse(at.exception, at.exception)
         self.assertEqual(at.session_state["run_backend"], "fake")
 
-    def test_robot_backends_not_integrated_yet_warn(self):
+    def test_mujoco_not_integrated_yet_warns(self):
         at = self.new()
-        button(at, "Simulate (MuJoCo)").click().run()
+        at.session_state["sim_backend"] = "sim"
+        at.run()
+        button(at, "Simulate").click().run()
         self.assertTrue(any("MuJoCo" in w.value for w in at.warning), [w.value for w in at.warning])
 
     def test_erase_flow_with_fakes(self):
@@ -63,7 +65,7 @@ class AppTests(unittest.TestCase):
         before = at.session_state["erase_before"]
         self.assertGreater(before.cells, 0)
         self.assertTrue(at.session_state["erase_path"].strokes)
-        button(at, "3 · Preview run (UI demo)").click().run()
+        button(at, "3 · Simulate").click().run()
         from erasebot import services
         end = time.time() + 60
         while services.busy() and time.time() < end:

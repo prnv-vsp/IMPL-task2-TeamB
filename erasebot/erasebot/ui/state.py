@@ -27,7 +27,7 @@ DEFAULTS = {
     "pen_marker_id": 4, "pen_marker_mm": 11.0, "eraser_marker_id": 5, "eraser_marker_mm": 16.0,
     "stand_points": None, "stand_source": None,
     # robot (Robot mode)
-    "backend": "fake", "robot_ip": "172.16.0.2", "camera_source": "fake",
+    "sim_backend": "fake", "robot_ip": "172.16.0.2", "camera_source": "fake",
     "log": [], "msg": None,
 }
 
@@ -36,7 +36,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "spacing", "optimize", "pen
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
-        "approach_mm", "backend", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "approach_mm", "sim_backend", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
         "eraser_marker_id", "eraser_marker_mm", "detector_name", "compressor_name", "planner_name", "live_cam")
 
@@ -45,7 +45,7 @@ SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_s
                 "pen", "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force",
                 "erase_speed", "px_per_mm", "max_rounds", "adapter_mm", "grasp_force", "grasp_speed", "approach_mm",
                 "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
-                "eraser_marker_id", "eraser_marker_mm", "stand_points", "stand_source", "backend", "robot_ip", "camera_source")
+                "eraser_marker_id", "eraser_marker_mm", "stand_points", "stand_source", "sim_backend", "robot_ip", "camera_source")
 
 
 def init(ss) -> None:

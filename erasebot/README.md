@@ -15,8 +15,8 @@ Then double-click `EraseBot.desktop` (if Ubuntu asks, right-click it and choose 
 or run `./start_erasebot.sh`. The first start creates `.venv` and installs `requirements.txt`.
 The server runs in the background (log: `logs/streamlit.log`) and the app opens at http://localhost:8501.
 Stop it with `./stop_erasebot.sh`. Without hardware everything runs on fakes: a simulated camera that looks at a
-simulated board, and a "UI demo" runner that plays the paths back. Ink drawn in Drawing mode with *Preview run* shows
-up in Erase mode, and *Preview run* there wipes it.
+simulated board, and a "UI demo" simulator that plays the paths back (Robot mode chooses it or MuJoCo for the
+*Simulate* buttons). Ink drawn in Drawing mode with *Simulate* shows up in Erase mode, and *Simulate* there wipes it.
 
 Tests: `.venv/bin/python -m unittest discover -s tests`
 
@@ -24,11 +24,11 @@ Tests: `.venv/bin/python -m unittest discover -s tests`
 
 | Mode | What |
 |---|---|
-| Drawing | Load or pick an SVG, place and scale it on the board, hatch fills, run it with the pen |
+| Drawing | Load or pick an SVG, place and scale it on the board, hatch fills, simulate it, draw it with the pen |
 | Erase | Live camera, rectified board, the detected ink on the board plan (with a faint mm grid), grid cells, eraser path, erase, check, erase the rest |
 | Board | Board size between the ArUco markers, load a calibration YAML, camera check (markers found, rectified image) |
 | Station | Pen stand slots (pens), tool markers (pen cap, eraser), gripper settings |
-| Robot | Backend (UI demo, MuJoCo, real FR3), pen force and speeds, setup file, current job and log |
+| Robot | FR3 connection, simulator for *Simulate* (MuJoCo or UI demo), pen force and speeds, setup file, log |
 
 ## Board coordinates
 
@@ -67,5 +67,5 @@ The mask Wu returns is in image coordinates; the UI warps it onto the board befo
 | `erasebot/vision/` | ArUco detection, rectification, images for the board view |
 | `erasebot/ui/` | One module per mode, plus shared state and widgets |
 | `erasebot/contracts.py`, `services.py`, `fakes.py`, `pipeline.py`, `board.py` | Interfaces, wiring, fakes, erase steps, board geometry |
-| `svg/` | Sample drawings (`impl.svg` for the video) |
+| `svg/` | Sample drawings: `impl.svg` (for the video), a 100 mm circle, a filled circle for hatching, IMPL heart, robot face |
 | `tests/` | Unit tests and a UI test of every mode with the fakes |

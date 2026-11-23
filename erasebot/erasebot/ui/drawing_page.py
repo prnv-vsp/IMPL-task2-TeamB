@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from .. import drawing as backend
+from .. import services
 from ..contracts import JobSettings
 from ..drawing.strokes import PENS, Placement, Stroke, StrokeList
 from ..drawing.svg_pipeline import FILL_OUTLINE_WARNING
@@ -18,10 +19,9 @@ SAMPLES = {                                          # label -> (file, preferred
     "IMPL lettering": ("impl.svg", 300.0),
     "Circle, 100 mm": ("circle-100mm.svg", 100.0),
     "Filled circle, 100 mm": ("circle-100mm-filled.svg", 100.0),
-    "Robot face": ("robot-face.svg", 140.0),
     "IMPL heart": ("impl-heart.svg", 150.0),
+    "Robot face": ("robot-face.svg", 140.0),
 }
-STROKE_LIST_LIMIT = 300
 FILL_DEFAULTS = backend.FillSettings()
 
 
@@ -277,18 +277,16 @@ def page(st, cache_parse, cache_sample):
     stroke_list = StrokeList(ss.board_w, ss.board_h, Placement(p["x"], p["y"], p["w"], h), final)
 
     mt = _metrics(final, ss.pen_speed, ss.travel_speed, ss.lift_mm)
-    cols = st.columns(5)
+    cols = st.columns(4)
     cols[0].metric("Strokes", len(final))
-    cols[1].metric("Points", mt["points"])
-    cols[2].metric("Ink", f"{mt['ink'] / 1000:.2f} m" if mt["ink"] >= 1000 else f"{mt['ink']:.0f} mm")
-    cols[3].metric("Pen-up travel", f"{mt['travel'] / 1000:.2f} m" if mt["travel"] >= 1000 else f"{mt['travel']:.0f} mm")
-    cols[4].metric("Estimate", f"{int(mt['time'] // 60)}:{int(round(mt['time'] % 60)):02d} min")
+    cols[1].metric("Ink", f"{mt['ink'] / 1000:.2f} m" if mt["ink"] >= 1000 else f"{mt['ink']:.0f} mm")
+    cols[2].metric("Pen-up travel", f"{mt['travel'] / 1000:.2f} m" if mt["travel"] >= 1000 else f"{mt['travel']:.0f} mm")
+    cols[3].metric("Estimate", f"{int(mt['time'] // 60)}:{int(round(mt['time'] % 60)):02d} min")
 
     # ---------- actions ----------
     _actions(st, stroke_list)
 
-    tab_data, tab_log = st.tabs(["Stroke data", "Log"])
-    with tab_data:
+    with st.expander("Details: stroke data and log"):
         preview = stroke_list.to_dict()
         for s in preview["strokes"]:
             n = len(s["points"])
@@ -298,7 +296,6 @@ def page(st, cache_parse, cache_sample):
         st.code(json.dumps(preview, indent=1)[:20000], language="json")
         st.download_button("Download strokes (JSON)", stroke_list.to_json(), file_name="strokes.json",
                            mime="application/json")
-    with tab_log:
         st.code("\n".join(ss.log[:200]) or "Nothing yet.", language=None)
 
 
@@ -320,17 +317,16 @@ def _actions(st, stroke_list: StrokeList):
     ss = st.session_state
     with st.container(border=True):
         st.markdown("**Run**")
-        c1, c2, c3 = st.columns([1, 1, 1.3], vertical_alignment="bottom")
-        c1.button("Simulate (MuJoCo)", on_click=widgets.start_job, width="stretch",
-                  args=(ss, stroke_list, pen_settings(ss, "sim"), "Drawing (simulation)"))
-        c2.button("Preview run (UI demo)", on_click=widgets.start_job, width="stretch",
-                  args=(ss, stroke_list, pen_settings(ss, "fake"), "Drawing (UI demo)"),
-                  help="Plays the path back in the UI only. The simulated camera in Erase mode then sees it.")
-        with c3:
+        c1, c2 = st.columns([1, 1.3], vertical_alignment="bottom")
+        c1.button("Simulate", on_click=widgets.start_job, width="stretch",
+                  args=(ss, stroke_list, pen_settings(ss, ss.sim_backend), "Drawing (simulation)"),
+                  help=f"Runs the drawing in the {services.BACKENDS[ss.sim_backend]} (set in Robot mode). "
+                       "The simulated camera in Erase mode then sees it.")
+        with c2:
             st.checkbox("Area clear, hand on the external stop", key="safe_draw")
             st.button("Draw on the robot", type="primary", on_click=widgets.start_job, width="stretch",
                       disabled=not ss.get("safe_draw"),
                       args=(ss, stroke_list, pen_settings(ss, "real"), "Drawing (robot)"))
         st.caption(f"Pen force {ss.pen_force:g} N, {ss.pen_speed:g} mm/s (Robot mode). "
-                   f"Pen pick and place from the pen holder (Station mode).")
+                   f"The robot takes the pen from the pen stand and puts it back (Station mode).")
     widgets.run_panel(st)
