@@ -1,7 +1,9 @@
 # Impedance-controlled wiping: sim + real FR3
 
 Cartesian impedance control that wipes a rectangle on a calibrated whiteboard
-with the duster held in the Franka Hand. **One code path** for the simulator and
+with the duster held in the Franka Hand (Yash's printed gripper attachments).
+The sim has the real Franka Hand with moving fingers, Yash's attachments, duster
+and D435 mount (`python view_model.py` to look at it). **One code path** for the simulator and
 the real robot: same plans, controller, 1 kHz loop and safety checks; only the
 robot backend differs.
 
@@ -16,6 +18,10 @@ config.py ──> impedance.py ────────────────�
 | File | What |
 |---|---|
 | `config.py` | Every number. Lines marked **MEASURE** must be checked on the real setup |
+| `sim_robot.py` | MuJoCo model: FR3 + Franka Hand (fingers move) + attachments + duster + D435 mount + board |
+| `assets/` | Yash's STLs (duster, gripper attachment, D435 mount), see `assets/README.md` |
+| `view_model.py` | Look at the model: SPACE opens/closes the gripper, ENTER puts the pad on the board |
+| `gripper.py` | Franka Hand commands on the robot: `status / home / open / grasp` |
 | `board.py` | Board frame from a calibration YAML (Yash's format); plane fit |
 | `trajectory.py` | Board-frame plans: `hover`, `wipe`, `hold` probe; min-jerk timing |
 | `impedance.py` | Cartesian impedance + nullspace + integral (bleeds off along the normal while pushing) |
@@ -58,8 +64,10 @@ overlap by `STRIPE_OVERLAP`.
 - User in the `realtime` group (the loop asks for SCHED_FIFO; it prints whether it got it).
 
 ### Every session
-Desk: **Franka Hand selected as end effector**, FCI on, brakes open. Duster closed in
-the gripper. Someone holds the external stop. Then, in this order:
+Desk: **Franka Hand selected as end effector**, FCI on, brakes open. Duster handle in the
+attachments' V, end against the lip, then `python gripper.py --ip IP grasp` (once after
+power-on: `home` first). `run_real.py` refuses hover/wipe unless the gripper reports the duster
+held at `GRIP_WIDTH` (9.4 mm). Someone holds the external stop. Then, in this order:
 
 | # | Command | Moves? | Look for |
 |---|---|---|---|
@@ -69,7 +77,7 @@ the gripper. Someone holds the external stop. Then, in this order:
 | 3 | `python run_real.py --ip IP --mode float` | floats | `control_command_success_rate` ≥ 0.95, compute max < ~300 µs |
 | 4 | `python run_real.py --ip IP --mode hold` | 5 cm up/down | resting offset; > 5 mm → add `--ki 1500` from now on |
 | 5 | guide arm ~20 cm above the board, then `--mode hover --calib CALIB` | 5 cm above board | pad follows the zigzag without touching |
-| 6 | `--mode wipe --calib CALIB --force 3` | light contact | force ≈ 3 N, no safety stop |
+| 6 | `--mode wipe --calib CALIB --force 3` (+ `--ki 1500` if step 4 said so) | light contact | force ≈ 3 N, no safety stop. Stop *"asked to push … mm above the board"* = pad still hanging in the air → add `--ki 1500` |
 | 7 | `--mode wipe --calib CALIB --force 10 --gain-scale 1.0 --ki 1500 --speed-scale 1.0` | full | force ≈ 10 N |
 
 Every run saves `logs/real_<mode>_<time>.npz` + `.png`. `python plotting.py <file.npz>` re-plots.
@@ -78,6 +86,7 @@ Every run saves `logs/real_<mode>_<time>.npz` + `.png`. `python plotting.py <fil
 
 ### Safety (every 1 ms, sim and real)
 Stops the motion cleanly (`motion_finished`) on: force along the normal > 25 N (20 ms filtered),
+a push asked while the pad is > 10 mm above the board (it would fall and slam),
 pad > 15 mm below the board surface, pad near the board but outside the wipe area,
 speed > 0.5 m/s, tracking error > 10 cm, tilt > 15°, reach > 0.85 m, Ctrl-C, or any exception.
 The robot's own collision reflex is set above that (40 N) as a backup.
@@ -101,15 +110,17 @@ python run_sim.py --mode wipe                    # viewer
 python run_sim.py --mode hover --headless --plot
 python tests/test_all.py
 # the real-robot scripts, against the fake pylibfranka (MuJoCo):
-python run_real.py --fake-robot --mode wipe --calib calib/sim_board.yaml --force 10 --yes
+python run_real.py --fake-robot --mode wipe --calib calib/sim_board.yaml --force 10 --ki 1500 --yes
 FAKE_FRANKA_VIEW=1 python run_real.py --fake-robot --mode hover --calib calib/sim_board.yaml --yes
 python check_robot.py --fake-robot --calib calib/sim_board.yaml
+python gripper.py --fake-robot grasp
+python view_model.py                             # the model, gripper open/close
 ```
 Setup: Python with `mujoco numpy matplotlib pyyaml`, plus the FR3 model:
 ```bash
 mkdir -p ~/franka_models && cd ~/franka_models
 git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git
-cd mujoco_menagerie && git sparse-checkout set franka_fr3
+cd mujoco_menagerie && git sparse-checkout set franka_fr3 franka_emika_panda   # arm + Franka Hand
 ```
 `calib/sim_board.yaml` = Yash's simulated marker layout (board on the robot's right, surface z = −10 mm).
 
@@ -118,5 +129,12 @@ cd mujoco_menagerie && git sparse-checkout set franka_fr3
   but not seen on hardware.
 - Python 1 kHz timing on the lab PC (WSL laptop: median 75 µs, rare OS spikes > 1 ms).
 - `O_F_ext_hat_K` sign: safety uses the magnitude along the normal, so the sign doesn't matter.
-- Tool numbers (`DUSTER_PAD_BELOW_TCP`, `DUSTER_MASS`, `PAD_CONTACT_WIDTH`): **MEASURE**.
-- The gripper is not controlled here: close it on the duster before running.
+- Tool numbers: **MEASURE** `DUSTER_PAD_BELOW_TCP` (31 mm from CAD, with the handle end
+  against the lip; the cloth adds thickness), `DUSTER_MASS`, `PAD_CONTACT_WIDTH`, `CAMERA_MASS`.
+- `set_load` = duster **+ D435 and mount** (Desk's "Franka Hand" doesn't include the camera).
+  If the camera is off the hand, set `CAMERA_ON_HAND = False`. A wrong load shows up as a
+  non-zero external force in `check_robot.py` with nothing touching.
+- `GRIP_WIDTH` 9.4 mm is computed from the attachment and duster CAD; check what
+  `gripper.py status` reports after a real grasp and update it.
+- Sim simplification: the duster is fixed to the hand (a firm grasp, no slipping) and the
+  board contact is a round patch of diameter `PAD_CONTACT_WIDTH`, not the mesh.

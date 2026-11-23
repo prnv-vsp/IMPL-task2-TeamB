@@ -123,6 +123,9 @@ def test_safety_trips():
     assert why and "force" in why
     s = Safety(b)
     assert s.check(_state(p_ok, 40.0), p_ok, R) is None     # a 1 ms spike alone doesn't trip
+    p_air = b.to_base(0.2, 0.15, 0.04)                      # 4 cm up, asked to push -> stop
+    assert "above the board" in Safety(b).check(_state(p_air), p_air, R, push=5.0)
+    assert Safety(b).check(_state(p_ok), p_ok, R, push=5.0) is None
 
 
 def test_loop_finishes_cleanly_on_error():
@@ -189,6 +192,61 @@ def test_manual_calibration_script_end_to_end():
         assert "hold still" in text                          # shaky sample was rejected
         assert abs(m.height(b.origin) + offset) < 1e-6      # sim board origin 2 mm below
         assert "-2.0 mm" in text or "+2.0 mm" in text, text[-600:]
+
+
+def test_sim_tool_model():
+    """Hand + attachments + duster: pad offset, grip, clearance of the parts above the board."""
+    import mujoco
+    from sim_robot import MuJoCoRobot
+    from view_model import clearance, ik
+    b = Board.load(C.SIM_BOARD_YAML)
+    r = MuJoCoRobot(b)
+    m, d = r.model, r.data
+    ht, tcp = d.site_xpos[m.site("hand_tcp").id], d.site_xpos[m.site("tcp").id]
+    z = d.site_xmat[m.site("hand_tcp").id].reshape(3, 3)[:, 2]
+    assert np.allclose(tcp - ht, z * C.DUSTER_PAD_BELOW_TCP, atol=1e-9)
+    for _ in range(500):                                     # gravity comp only: fingers hold
+        r.send_torque(d.qfrc_bias[:7].copy())
+    assert abs(r.gripper_width() - C.GRIP_WIDTH) < 5e-4, r.gripper_width()
+    ik(m, d, "tcp", b.to_base(0.2, 0.15, 0.0), b.tool_rotation(np.diag([1.0, -1, -1])))
+    mujoco.mj_forward(m, d)
+    cl = clearance(m, d, b)
+    assert abs(cl["duster_mesh"]) < 0.5, cl                  # pad face on the board
+    assert min(cl["left_attachment"], cl["right_attachment"]) > 10, cl
+    assert min(cl["camera_mount"], cl["d435"]) > 50, cl
+
+
+def test_set_load_matches_sim_tool():
+    """tool_load() (sent to the real robot) == duster + camera bodies in the sim, flange frame."""
+    from franka_robot import tool_load
+    from sim_robot import MuJoCoRobot
+    r = MuJoCoRobot(Board.load(C.SIM_BOARD_YAML))
+    m, d = r.model, r.data
+    link7 = m.body("fr3_link7").id
+    R7, p7 = d.xmat[link7].reshape(3, 3), d.xpos[link7]
+    parts = ["duster"] + (["camera"] if C.CAMERA_ON_HAND else [])
+    ms = np.array([m.body_mass[m.body(n).id] for n in parts])
+    com_world = sum(mi * d.xipos[m.body(n).id] for mi, n in zip(ms, parts)) / ms.sum()
+    com_flange = R7.T @ (com_world - p7) - [0, 0, 0.107]    # flange = link7 + 0.107 along z
+    mass, com, _ = tool_load()
+    assert abs(mass - ms.sum()) < 1e-9
+    assert np.allclose(com, com_flange, atol=0.5e-3), (com, com_flange)
+
+
+def test_gripper_script_fake():
+    import contextlib
+    import io
+    import gripper
+    old = sys.argv
+    buf = io.StringIO()
+    try:
+        for action in ("open", "grasp"):
+            sys.argv = ["gripper.py", "--fake-robot", action]
+            with contextlib.redirect_stdout(buf):
+                gripper.main()
+    finally:
+        sys.argv = old
+    assert "grasp 9.4 mm" in buf.getvalue() and "duster held" in buf.getvalue(), buf.getvalue()
 
 
 if __name__ == "__main__":

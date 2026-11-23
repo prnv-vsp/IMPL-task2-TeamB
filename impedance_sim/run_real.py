@@ -11,7 +11,7 @@ Bring-up order (do not skip):
 CALIB = board_calibration.yaml from Yash's camera calibration, or
         calib/board_manual.yaml from calibrate_manual.py (same format).
 
-Before starting: Franka Hand selected in Desk, duster closed in the gripper,
+Before starting: Franka Hand selected in Desk, duster grasped (python gripper.py --ip IP grasp),
 FCI on, arm placed by hand ABOVE the board, tool roughly pointing down,
 someone holding the external stop.
 """
@@ -43,6 +43,8 @@ def parse():
     p.add_argument("--force", type=float, help="push force in N (required for wipe)")
     p.add_argument("--seconds", type=float, default=10.0, help="float / hold duration")
     p.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
+    p.add_argument("--skip-gripper-check", action="store_true",
+                   help="don't require the gripper to report the duster as grasped (hover/wipe)")
     p.add_argument("--fake-robot", action="store_true",
                    help="TEST ONLY: use tests/fake_pylibfranka (MuJoCo) instead of the robot")
     a = p.parse_args()
@@ -90,7 +92,9 @@ def main():
             print(f"  WARNING: {w}")
         if board.residuals_mm and max(abs(r) for r in board.residuals_mm) > 3:
             print(f"  WARNING: calibration residuals {board.residuals_mm} mm (> 3 mm)")
-    print(f"tool: pad {C.DUSTER_PAD_BELOW_TCP * 1000:.0f} mm below hand TCP, duster {C.DUSTER_MASS} kg")
+    from franka_robot import tool_load
+    print(f"tool: pad {C.DUSTER_PAD_BELOW_TCP * 1000:.0f} mm below hand TCP, "
+          f"load {tool_load()[0]:.3f} kg (duster{' + camera' if C.CAMERA_ON_HAND else ''})")
 
     robot = FrankaRobot(a.ip)
     s0 = robot.read_once()
@@ -118,6 +122,14 @@ def main():
             problems.append("entry point is > 60 cm away: guide the arm closer to the board first")
         if ang > 45:
             problems.append("tool is > 45 deg from pointing down: rotate it roughly downward first")
+        if not a.skip_gripper_check:
+            import pylibfranka as plf
+            from gripper import grasp_ok
+            gs = plf.Gripper(a.ip).read_once()
+            print(f"gripper: width {gs.width * 1000:.1f} mm, grasped {gs.is_grasped}")
+            if not grasp_ok(gs, C):
+                problems.append(f"duster not held (expected {C.GRIP_WIDTH * 1000:.1f} mm, grasped): "
+                                f"python gripper.py --ip {a.ip} grasp")
     if problems:
         print("\nREFUSING TO MOVE:")
         for pr in problems:

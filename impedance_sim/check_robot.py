@@ -59,13 +59,16 @@ def main():
     tool_z = s.ee_rot[:, 2]
     print(f"   pad position (base): {np.round(s.ee_pos, 4)} m")
     print(f"   tool axis (should point DOWN, ~[0 0 -1] when the duster faces the board): {np.round(tool_z, 3)}")
-    print(f"   configured: pad {C.DUSTER_PAD_BELOW_TCP * 1000:.0f} mm below hand TCP, "
-          f"duster {C.DUSTER_MASS} kg  (MEASURE both)")
+    from franka_robot import tool_load
+    mass, com, _ = tool_load()
+    print(f"   configured: pad {C.DUSTER_PAD_BELOW_TCP * 1000:.0f} mm below hand TCP, load {mass:.3f} kg "
+          f"(duster {C.DUSTER_MASS}{f' + camera {C.CAMERA_MASS}' if C.CAMERA_ON_HAND else ''}) "
+          f"at {np.round(com * 1000)} mm from the flange  (MEASURE)")
     F = np.asarray(raw.O_F_ext_hat_K, float).ravel()
     print(f"   external force estimate now: {np.round(F[:3], 1)} N  "
           f"(should be ~0 if nothing touches the tool; else tool mass/load is off)")
     if np.linalg.norm(F[:3]) > 5:
-        print("   WARNING: > 5 N with nothing touching -> check DUSTER_MASS / Desk end effector")
+        print("   WARNING: > 5 N with nothing touching -> check DUSTER_MASS / CAMERA_MASS / Desk end effector")
         ok = False
 
     if a.calib:

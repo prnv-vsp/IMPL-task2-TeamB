@@ -22,7 +22,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import config as C                      # noqa: E402
 from board import Board                 # noqa: E402
-from sim_robot import build_model       # noqa: E402
+from sim_robot import FINGER_QPOS, build_model, init_data, width_to_ctrl   # noqa: E402
 
 FAKE = True
 # Pad ~20 cm above the middle of the sim board, tool pointing down.
@@ -61,8 +61,7 @@ class _World:
         self.d = mujoco.MjData(self.m)
         # Start like a user would leave it: guided by hand to ~20 cm above the board.
         q0 = os.environ.get("FAKE_FRANKA_Q")
-        self.d.qpos[:7] = [float(v) for v in q0.split(",")] if q0 else Q_ABOVE_BOARD
-        mujoco.mj_forward(self.m, self.d)
+        init_data(self.m, self.d, [float(v) for v in q0.split(",")] if q0 else Q_ABOVE_BOARD)
         self.board = board
         self.hand_tcp = self.m.site("hand_tcp").id
         self.pad = self.m.geom("pad").id
@@ -205,3 +204,50 @@ class Robot:
         self.w.d.qpos[:7] = q
         self.w.d.qvel[:] = 0
         mujoco.mj_forward(self.w.m, self.w.d)
+
+
+class GripperState:
+    pass
+
+
+class Gripper:
+    """Fake franka::Gripper. Calls block until done, like the real one. The object
+    between the fingers is the duster handle (closed width C.GRIP_WIDTH). In the sim
+    the duster stays fixed to the hand even when the gripper opens."""
+    def __init__(self, ip):
+        print(f"[FAKE pylibfranka] gripper at {ip}")
+        self.w = _get_world()
+        self.grasped = True                     # starts closed on the duster
+
+    def _set(self, width):
+        self.w.d.qpos[FINGER_QPOS] = width / 2
+        self.w.d.ctrl[7] = width_to_ctrl(width)
+        mujoco.mj_forward(self.w.m, self.w.d)
+
+    def homing(self):
+        self._set(0.08)
+        self.grasped = False
+        return True
+
+    def move(self, width, speed):
+        assert 0 <= width <= 0.08 and speed > 0
+        self._set(width)
+        self.grasped = False
+        return True
+
+    def grasp(self, width, speed, force, epsilon_inner=0.005, epsilon_outer=0.005):
+        assert speed > 0 and 0 < force <= 70
+        self._set(C.GRIP_WIDTH)                 # fingers stop on the handle
+        self.grasped = width - epsilon_inner <= C.GRIP_WIDTH <= width + epsilon_outer
+        return self.grasped
+
+    def read_once(self):
+        g = GripperState()
+        g.width = float(2 * self.w.d.qpos[FINGER_QPOS].mean())
+        g.max_width = 0.08
+        g.is_grasped = self.grasped
+        g.temperature = 30
+        return g
+
+    def stop(self):
+        return True

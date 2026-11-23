@@ -54,6 +54,27 @@ def _colmajor(T):
     return np.asarray(T, float).reshape(-1, order="F").tolist()
 
 
+DUSTER_COM_FROM_HANDLE_END = 0.0242     # m, from duster.stl (uniform density)
+
+
+def tool_load():
+    """Extra load on the Franka Hand for set_load: (mass, com[3], inertia 3x3), in the
+    FLANGE frame (the hand frame is the flange rotated -45 deg about z)."""
+    c, s = np.cos(-np.pi / 4), np.sin(-np.pi / 4)
+    R_flange_hand = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    parts = [(C.DUSTER_MASS, [0, 0, C.DUSTER_HANDLE_END_FROM_FLANGE + DUSTER_COM_FROM_HANDLE_END])]
+    if C.CAMERA_ON_HAND:
+        parts.append((C.CAMERA_MASS, C.CAMERA_COM_HAND))
+    m = sum(p[0] for p in parts)
+    r = [R_flange_hand @ np.asarray(p[1], float) for p in parts]
+    com = sum(mi * ri for (mi, _), ri in zip(parts, r)) / m
+    inertia = np.eye(3) * 1e-5                       # small own inertia + point masses about the COM
+    for (mi, _), ri in zip(parts, r):
+        d = ri - com
+        inertia += mi * (d @ d * np.eye(3) - np.outer(d, d))
+    return m, com, inertia
+
+
 class FrankaRobot(RobotInterface):
     def __init__(self, robot_ip: str, collision_torque=C.REAL["collision_torque"],
                  collision_force=C.REAL["collision_force"]):
@@ -66,11 +87,9 @@ class FrankaRobot(RobotInterface):
         NE_T_EE = np.eye(4)
         NE_T_EE[2, 3] = C.DUSTER_PAD_BELOW_TCP
         self.robot.set_EE(_colmajor(NE_T_EE))
-        # Load = duster only (the hand is already known to the robot via Desk).
-        # centre of mass from the FLANGE (set_load's frame): ~middle of the duster
-        com = [0.0, 0.0, C.HAND_TCP_FROM_FLANGE + C.DUSTER_PAD_BELOW_TCP - 0.020]
-        inertia = (np.eye(3) * 1e-5).reshape(-1).tolist()
-        self.robot.set_load(C.DUSTER_MASS, com, inertia)
+        # Load = duster (+ D435 and mount); the hand itself is known to the robot via Desk.
+        mass, com, inertia = tool_load()
+        self.robot.set_load(mass, com.tolist(), inertia.reshape(-1).tolist())
         self.model = self.robot.load_model()
         self.active = None
         self._t = 0.0

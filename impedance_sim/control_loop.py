@@ -21,7 +21,7 @@ class Safety:
         self.f_filt = 0.0
         self.alpha = C.DT / 0.02                       # 20 ms low-pass on force
 
-    def check(self, s, pos_d, R_d):
+    def check(self, s, pos_d, R_d, push=0.0):
         L = self.L
         if self.b is not None:
             f_n = abs(float(s.f_ext @ self.b.normal))  # sign-agnostic on purpose
@@ -31,6 +31,10 @@ class Safety:
             u, v, h = self.b.to_board(s.ee_pos)
             if h < L["min_height"]:
                 return f"pad {h * 1000:.0f} mm below board surface (calibration or tool offset wrong?)"
+            if push > 0.2 and h > L["max_push_height"]:
+                # the push is an open-loop force: applied in the air, the pad falls and slams the board
+                return (f"asked to push {push:.1f} N but pad is {h * 1000:.0f} mm above the board "
+                        "(tracking too soft: run --mode hold, add --ki / raise --gain-scale)")
             if h < L["near_board"] and not (self.u[0] <= u <= self.u[1] and self.v[0] <= v <= self.v[1]):
                 return f"pad near board but outside wipe area (u={u:.3f}, v={v:.3f})"
         speed = np.linalg.norm(s.jacobian[:3] @ s.dq)
@@ -69,7 +73,7 @@ def run(robot, plan, ctrl, board=None, spring=True, safety=None, on_tick=None, t
             c0 = time.perf_counter()
             pos_d, R_d, push = plan(t)
             tau = ctrl.compute(s, pos_d, R_d, push, normal, spring=spring)
-            why = safety.check(s, pos_d, R_d) if spring else None
+            why = safety.check(s, pos_d, R_d, push) if spring else None
             if why:
                 reason = f"SAFETY STOP at t={t:.2f}s: {why}"
                 break

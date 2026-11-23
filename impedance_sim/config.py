@@ -24,16 +24,41 @@ DT = 0.001                      # 1 kHz, same as the real FR3 (FCI)
 # Franka "ready" pose. The sim starts here; the real robot starts wherever it is.
 Q_START = np.array([0.0, -np.pi / 4, 0.0, -3 * np.pi / 4, 0.0, np.pi / 2, np.pi / 4])
 
-# --- Tool: Franka Hand holding the team's duster (cad from Yash's branch) ------
+# Franka Hand with moving fingers, from MuJoCo Menagerie (same hand as on the FR3).
+FRANKA_HAND_DIR = Path(os.environ.get(
+    "FRANKA_HAND_DIR",
+    Path.home() / "franka_models" / "mujoco_menagerie" / "franka_emika_panda",
+))
+ASSETS = HERE / "assets"                 # Yash's tool meshes (see assets/README.md)
+
+# --- Tool: Franka Hand holding the team's duster (CAD from Yash's branch) ------
 # The Franka Hand must be selected as end effector in Desk, so the robot's
 # nominal EE (NE) frame is the hand TCP (between the fingertips).
 HAND_TCP_FROM_FLANGE = 0.1034            # Franka Hand, fixed by Franka
 HAND_MASS = 0.73                         # Franka Hand (sim only; Desk knows it on the robot)
-DUSTER_PAD_BELOW_TCP = 0.035             # MEASURE: hand TCP -> pad surface, along tool z
+# Duster in the gripper attachments' V, handle end pushed against their lip
+# (pressing on the board pushes it there). From the meshes:
+DUSTER_HANDLE_END_FROM_FLANGE = 0.0944   # lip's lower face, hand z
+DUSTER_LENGTH = 0.040                    # handle end -> pad face (duster.stl)
+DUSTER_PAD_BELOW_TCP = DUSTER_HANDLE_END_FROM_FLANGE + DUSTER_LENGTH - HAND_TCP_FROM_FLANGE
+#                    = 0.031 from CAD.   MEASURE on the real tool (cloth adds thickness)
 DUSTER_MASS = 0.03                       # MEASURE: weigh duster + cloth (kg)
-PAD_HALF = 0.0225                        # duster pad 45 x 45 mm (duster.stl), geometry only
-# The cloth does not touch with the whole face. Effective wiped width:
+PAD_RADIUS = 0.0225                      # round pad, 45 mm (flat face ~41 mm), geometry only
+# The cloth does not touch with the whole face. Effective wiped width
+# (diameter of the round contact patch in the sim):
 PAD_CONTACT_WIDTH = 0.035                # MEASURE: width of the wiped trace (m)
+
+# Gripper: Franka width (= both fingers) when closed on the 27 mm duster handle
+# in Yash's attachments (4.7 mm per finger, from the attachment's V geometry).
+GRIP_WIDTH = 0.0094                      # m
+GRIP_FORCE = 40.0                        # N, Franka Hand continuous force is up to 70 N
+GRIP_EPSILON = 0.004                     # m, accepted width error (3D-print tolerance)
+
+# RealSense D435 + Franka's printed mount on the hand (Yash's setup, +x screw hole).
+# Desk's "Franka Hand" end effector does NOT include them -> added to set_load.
+CAMERA_ON_HAND = True
+CAMERA_MASS = 0.100                      # MEASURE: D435 (72 g) + mount + screws (kg)
+CAMERA_COM_HAND = (0.049, 0.0, 0.047)    # m, in the hand frame (from Yash's placement)
 STRIPE_OVERLAP = 0.25                    # fraction each stripe overlaps the previous one
 
 # --- Area to wipe, in the BOARD (drawing) frame -------------------------------
@@ -75,6 +100,7 @@ SAFETY = dict(
     max_track_error=0.10,    # m, pad <-> target distance
     max_tilt_deg=15.0,       # tool axis vs. target orientation
     min_height=-0.015,       # m, pad below board surface -> calibration wrong
+    max_push_height=0.010,   # m, pushing while the pad is higher than this = it will fall and slam
     near_board=0.05,         # m, below this height the pad must be over the board...
     board_margin=0.05,       # ...i.e. inside the wipe area + this margin
     max_reach=0.85,          # m, from robot base
