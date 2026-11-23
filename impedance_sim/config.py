@@ -97,7 +97,7 @@ APPROACH_SPEED = 0.01                    # ...at this speed (m/s)
 PRESS_TIME = 1.0                         # ramp push force up/down while standing still
 TRAVEL_SPEED = 0.15                      # free-space moves (m/s)
 WIPE_SPEED = 0.10                        # while in contact (m/s)
-CONTACT_FORCE = 10.0                     # desired push into the board (N)
+CONTACT_FORCE = 1.0                     # desired push into the board (N)
 
 # --- Cartesian impedance gains (full values; real robot starts scaled down) ---
 K_TRANS = np.array([800.0, 800.0, 400.0])   # N/m, in BASE frame (z ~ board normal)
@@ -109,7 +109,7 @@ I_DECAY_TIME = 0.5                          # s, normal part of integral fades w
 
 # --- Limits mirrored from the real robot -------------------------------------
 TAU_MAX = np.array([87, 87, 87, 87, 12, 12, 12], dtype=float)  # Nm
-DTAU_MAX = 1.0                           # Nm per 1 ms tick
+DTAU_MAX = 0.5	                           # Nm per 1 ms tick
 
 # --- Software safety (checked every tick, sim and real) ----------------------
 SAFETY = dict(

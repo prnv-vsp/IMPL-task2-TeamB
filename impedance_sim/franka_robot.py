@@ -107,16 +107,25 @@ class FrankaRobot(RobotInterface):
     def start(self):
         self.active = self.robot.start_torque_control()
         self._t = 0.0
+        self._failed = False
 
     def read_state(self) -> RobotState:
-        state, period = self.active.readOnce()
+        try:
+            state, period = self.active.readOnce()
+        except Exception:
+            self._failed = True              # robot aborted the motion: don't touch `active` again
+            raise
         self._t += period.to_sec()
         self._last_state = state
         self._need_write = True
         return self._convert(state)
 
     def send_torque(self, tau):
-        self.active.writeOnce(self.plf.Torques(np.asarray(tau, float).tolist()))
+        try:
+            self.active.writeOnce(self.plf.Torques(np.asarray(tau, float).tolist()))
+        except Exception:
+            self._failed = True
+            raise
         self._need_write = False
 
     def time(self):
@@ -125,6 +134,11 @@ class FrankaRobot(RobotInterface):
     def finish(self):
         """End the motion: one last command with motion_finished = True."""
         if self.active is None:
+            return
+        if getattr(self, "_failed", False):
+            # libfranka already ended the motion with an error; another readOnce() here
+            # would block forever (seen on the FR3). Just drop the handle.
+            self.active = None
             return
         try:
             if not self._need_write:
