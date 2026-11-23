@@ -224,6 +224,15 @@ class ImpedanceRunner:
                 reason = "stopped by the user"
             push = st.force_n if tool == "eraser" else None
             summary = report(log, board, push) if len(log["t"]) else "no samples"
+            if self.backend == "real" and state_is_error(reason):
+                try:
+                    from .pose import errors_text
+                    why = errors_text(robot.robot.read_once().last_motion_errors)
+                    if why:
+                        self._log(f"robot says: {why}")
+                        reason += f" | robot: {why}"
+                except Exception:
+                    pass
             if self.backend == "real" and hasattr(robot, "success_rate"):
                 sr = robot.success_rate()
                 if sr is not None:
@@ -260,12 +269,18 @@ class ImpedanceRunner:
             raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now'). "
                                "Pick and place comes next.")
         robot = FrankaRobot(job.settings.robot_ip)
+        from .pose import recover_if_needed
+        recover_if_needed(robot.robot, self._log)
         tip = TOOL_TIP_BELOW_TCP[tool]
         if tip is not None:                       # his FrankaRobot sets the duster pad as EE: switch to the pen tip
             T = np.eye(4)
             T[2, 3] = tip
             robot.robot.set_EE(np.asarray(T, float).reshape(-1, order="F").tolist())
         return robot
+
+
+def state_is_error(reason: str) -> bool:
+    return reason.startswith("ERROR") or reason.startswith("SAFETY")
 
 
 def _preflight(board, s0, job, strokes, ms, config):

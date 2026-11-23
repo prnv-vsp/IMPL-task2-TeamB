@@ -22,9 +22,10 @@ class Pose:
     rpy_deg: list[float]               # roll, pitch, yaw of O_T_EE, degrees
     tool_down_deg: float               # angle between the tool z axis and straight down
     f_ext: list[float]                 # estimated external force on the EE, N (base frame)
-    mode: str                          # robot mode (e.g. Idle, Move, Guiding, UserStopped)
+    mode: str                          # robot mode (e.g. Idle, Move, Guiding, Reflex, UserStopped)
     gripper_mm: float | None = None    # finger opening, if the gripper answers
     stamp: float = 0.0
+    errors: str = ""                   # why the last motion stopped (last_motion_errors), if it did
 
 
 def _T(x):
@@ -42,16 +43,54 @@ def _rpy(R):
     return np.degrees([roll, pitch, yaw])
 
 
+EXPLAIN = {
+    "cartesian_reflex": "collision: force at the hand above the limit (contact, or pushed too hard)",
+    "joint_reflex": "collision: a joint torque above the limit",
+    "communication_constraints_violation": "the control loop was too slow / missed packets (real-time?)",
+    "joint_velocity_violation": "a joint moved too fast",
+    "cartesian_velocity_violation": "the hand moved too fast",
+    "power_limit_violation": "power limit (moved too fast / too much force)",
+    "joint_position_limits_violation": "a joint at its limit",
+    "self_collision_avoidance_violation": "the arm would hit itself",
+    "controller_torque_discontinuity": "torque command jumped",
+    "instability_detected": "the controller oscillated",
+}
+
+
+def errors_text(errors) -> str:
+    """Active robot error flags as text ('' if none), e.g. from state.last_motion_errors."""
+    if errors is None:
+        return ""
+    active = [n for n in dir(errors) if not n.startswith("_") and getattr(errors, n, False) is True]
+    return "; ".join(f"{n} ({EXPLAIN[n]})" if n in EXPLAIN else n for n in active)
+
+
+def mode_name(state) -> str:
+    return str(getattr(state, "robot_mode", "")).rsplit(".", 1)[-1]
+
+
+def recover_if_needed(robot, log=print) -> bool:
+    """If the robot sits in Reflex (a safety reflex stopped the last motion): log why and acknowledge it.
+    `robot` is a pylibfranka.Robot. Returns True if a recovery was done."""
+    s = robot.read_once()
+    if mode_name(s) != "Reflex":
+        return False
+    log(f"robot was in Reflex after the last motion: {errors_text(s.last_motion_errors) or 'no reason given'}")
+    robot.automatic_error_recovery()
+    log(f"error recovery done, robot mode now {mode_name(robot.read_once())}")
+    return True
+
+
 def to_pose(state, gripper_width=None) -> Pose:
     T = _T(state.O_T_EE)
     down = np.degrees(np.arccos(np.clip(-T[2, 2], -1, 1)))
-    mode = str(getattr(state, "robot_mode", "")).rsplit(".", 1)[-1]
+    mode = mode_name(state)
     return Pose(q_deg=np.degrees(np.asarray(state.q, float)).round(2).tolist(),
                 position=T[:3, 3].round(4).tolist(), rpy_deg=_rpy(T[:3, :3]).round(1).tolist(),
                 tool_down_deg=round(float(down), 1),
                 f_ext=np.asarray(state.O_F_ext_hat_K, float).ravel()[:3].round(2).tolist(),
                 mode=mode, gripper_mm=None if gripper_width is None else round(gripper_width * 1000, 1),
-                stamp=time.time())
+                stamp=time.time(), errors=errors_text(getattr(state, "last_motion_errors", None)))
 
 
 def connect(ip: str):

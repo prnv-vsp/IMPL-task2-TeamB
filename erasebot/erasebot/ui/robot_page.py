@@ -154,12 +154,35 @@ def _pose_stop(ss):
     MONITOR.stop()
 
 
+def _recover(ss):
+    from ..robot.pose import MONITOR, connect, mode_name, recover_if_needed
+    if services.busy() == "real":
+        ss.msg = ("warning", "A job runs on the robot.")
+        return
+    was = MONITOR.running
+    MONITOR.stop()                                       # one FCI client at a time
+    lines = []
+    try:
+        robot, _ = connect(ss.robot_ip)
+        if not recover_if_needed(robot, lines.append):
+            lines.append(f"Nothing to recover: robot mode {mode_name(robot.read_once())}.")
+        del robot
+        ss.msg = ("success", " ".join(lines))
+    except Exception as exc:
+        ss.msg = ("error", f"Recovery failed: {exc}. Use Desk.")
+    if was:
+        MONITOR.start(ss.robot_ip)
+
+
 def _pose_card(st):
     ss = st.session_state
     from ..robot.pose import MONITOR
     with st.container(border=True):
         c1, c2 = st.columns([3, 1], vertical_alignment="center")
         c1.markdown("**Robot pose** · read only, the robot does not move")
+        st.button("Recover robot (after a reflex)", on_click=_recover, args=(ss,), key="recover",
+                  help="If a safety reflex stopped the robot (mode 'Reflex'), show why and acknowledge it. "
+                       "Jobs do this by themselves before they start. The robot does not move.")
         if MONITOR.running:
             c2.button("Stop", on_click=_pose_stop, args=(ss,), width="stretch", key="pose_stop")
         else:
@@ -175,6 +198,9 @@ def _pose_card(st):
             if p is None:
                 st.caption("Connecting..." if MONITOR.running else "Not connected.")
                 return
+            if p.mode == "Reflex" or p.errors:
+                st.error(f"Robot mode {p.mode}" + (f": {p.errors}" if p.errors else "")
+                         + " — click Recover robot (or start a job: it recovers first).")
             cols = st.columns(3)
             cols[0].metric("x / y / z (m)", " / ".join(f"{v:.3f}" for v in p.position))
             cols[1].metric("roll / pitch / yaw (°)", " / ".join(f"{v:.0f}" for v in p.rpy_deg))
