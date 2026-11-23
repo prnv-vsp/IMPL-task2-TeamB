@@ -58,6 +58,16 @@ def stop_job(ss) -> None:
             pass
 
 
+def _runner(ss):
+    backend = ss.get("run_backend")
+    if not backend:
+        return None
+    try:
+        return services.runner(backend, state.board(ss))
+    except services.NotAvailable:
+        return None
+
+
 def current_status(ss):
     backend = ss.get("run_backend")
     if not backend:
@@ -72,7 +82,7 @@ def run_panel(st, *, on_finish=None) -> None:
     """Progress of the current job, refreshed every 0.5 s while it runs. on_finish(status) runs once at the end."""
     ss = st.session_state
 
-    @st.fragment(run_every=0.5 if (current_status(ss) or _Idle).running else None)
+    @st.fragment(run_every=0.25 if (current_status(ss) or _Idle).running else None)
     def live():
         status = current_status(ss)
         if status is None:
@@ -89,6 +99,10 @@ def run_panel(st, *, on_finish=None) -> None:
                 st.caption(f"Contact force {status.force_n:.1f} N")
             if status.state == "error":
                 st.error(status.message)
+            runner = _runner(ss)
+            image = runner.sim_view() if hasattr(runner, "sim_view") else None
+            if image is not None:
+                st.image(image, width="stretch", caption="MuJoCo simulation (the pen is shown as the duster)")
         seen = ss.get("run_seen")
         if status.running:
             ss.run_seen = "running"

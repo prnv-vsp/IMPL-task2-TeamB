@@ -31,8 +31,42 @@ def _load_setup(ss):
     loaded = [k for k in state.SETUP_FIELDS if k in values]
     for k in loaded:
         ss[k] = values[k]
-    state.log(ss, f"Setup loaded from {up.name} ({len(loaded)} settings)")
-    ss.msg = ("success", f"Loaded {len(loaded)} settings from {up.name}.")
+    extra = []
+    try:
+        extra = _restore_files(data)
+    except Exception as exc:
+        ss.msg = ("warning", f"Settings loaded, but {exc}")
+        return
+    state.log(ss, f"Setup loaded from {up.name} ({len(loaded)} settings{', ' + ', '.join(extra) if extra else ''})")
+    ss.msg = ("success", f"Loaded {len(loaded)} settings from {up.name}" + (f", plus {' and '.join(extra)}." if extra
+                                                                            else "."))
+
+
+def _setup_files() -> dict:
+    """The config files that belong to a setup: home pose and board calibration (as saved in config/)."""
+    from .. import calibration
+    from ..robot import home
+    out = {"home_pose": home.load()}
+    if calibration.CONFIG.exists():
+        out["board_calibration_yaml"] = calibration.CONFIG.read_text()
+    return out
+
+
+def _restore_files(data) -> list[str]:
+    from .. import calibration
+    from ..board import BoardGeometry
+    from ..robot import home
+    done = []
+    if isinstance(data.get("home_pose"), dict) and "q_deg" in data["home_pose"]:
+        home.save(data["home_pose"]["q_deg"], data["home_pose"].get("source") or "setup file")
+        done.append("the home pose")
+    text = data.get("board_calibration_yaml")
+    if text:
+        BoardGeometry.from_calibration(text)                 # refuse a broken file before writing it
+        calibration.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        calibration.CONFIG.write_text(text)
+        done.append("the board calibration")
+    return done
 
 
 def page(st):
@@ -57,9 +91,11 @@ def page(st):
                        "more than ~10 makes the page busy.")
         st.subheader("Setup file")
         settings = {k: ss.get(k) for k in state.SETUP_FIELDS}
-        st.download_button("Save setup", json.dumps({"erasebot_setup": 1, "settings": settings}, indent=2),
+        st.download_button("Save setup", json.dumps({"erasebot_setup": 1, "settings": settings, **_setup_files()},
+                                                    indent=2),
                            file_name=time.strftime("erasebot-setup-%Y%m%d-%H%M.json"), mime="application/json",
-                           width="stretch", help="Every setting of all modes, with the calibrations.")
+                           width="stretch", help="Every setting of all modes, the home pose and the board "
+                                                 "calibration, in one file.")
         st.file_uploader("Load setup", type=["json"], key="setup_upload", on_change=_load_setup, args=(ss,))
 
     state.message(st)

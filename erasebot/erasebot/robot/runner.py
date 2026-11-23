@@ -22,6 +22,8 @@ from .plans import MotionSettings, strokes_plan, work_area_uv
 CONTACT_HEIGHT = 0.001        # m: below this (and pushing) the tool counts as touching the board
 CONTACT_FORCE = 0.3           # N
 STATUS_EVERY = 20             # ticks (ms of robot time) between status updates
+VIEW_EVERY_S = 0.15           # sim only: wall seconds between 3D view images
+VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
 
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
@@ -39,6 +41,7 @@ class ImpedanceRunner:
         self._status = RunStatus()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._view: bytes | None = None       # sim only: newest 3D view, JPEG
 
     # ---------------------------------------------------------------- Runner contract
     def start(self, job: Job) -> None:
@@ -64,6 +67,11 @@ class ImpedanceRunner:
 
     def stop(self) -> None:
         self._stop.set()
+
+    def sim_view(self) -> bytes | None:
+        """The newest image of the MuJoCo scene (JPEG), while and after a sim job; None for the real robot."""
+        with self._lock:
+            return self._view
 
     # ---------------------------------------------------------------- the job
     def _update(self, **kw):
@@ -105,6 +113,8 @@ class ImpedanceRunner:
             self._update(message="running")
 
             tap = _Tap(robot)
+            view = _View(robot, board, job.board) if self.backend == "sim" and st.extra.get("sim_view", True) else None
+            last_view = [0.0]
             trace = _Trace(self.world, job, tool, board) if self.world is not None else None
             t0 = time.perf_counter()
             f_filt = [0.0]
@@ -126,6 +136,12 @@ class ImpedanceRunner:
                 self._update(progress=min(t / plan.duration, 1.0), tool_xy_mm=(x, y), tool_down=down,
                              force_n=f_filt[0], stroke_index=max(k, 0) + 1,
                              message=f"stroke {max(k, 0) + 1}/{len(strokes)}")
+                if view is not None and time.perf_counter() - last_view[0] > VIEW_EVERY_S:
+                    last_view[0] = time.perf_counter()
+                    img = view.render()
+                    if img is not None:
+                        with self._lock:
+                            self._view = img
                 if self.backend == "sim" and speed > 0:                 # pace the sim for the live view
                     lag = t / speed - (time.perf_counter() - t0)
                     if lag > 0:
@@ -133,6 +149,12 @@ class ImpedanceRunner:
                 return None
 
             log, reason = run(tap, plan, ctrl, board, safety=safety, on_tick=on_tick)
+            if view is not None:
+                img = view.render()
+                if img is not None:
+                    with self._lock:
+                        self._view = img
+                view.close()
             if trace is not None:
                 trace.flush()
             if reason.startswith("stopped"):
@@ -212,3 +234,49 @@ class _Trace:
                 self._world.draw_strokes(self._StrokeList(g.width_mm, g.height_mm, None,
                                                           [self._Stroke(points=list(pts))]), PEN_WIDTH_MM)
         self._pts = pts[-1:] if keep_last else []
+
+
+class _View:
+    """Offscreen MuJoCo render of the sim, looking at the board from the far side (the robot faces the camera)."""
+
+    def __init__(self, robot, board, geometry):
+        import mujoco
+        self._mj, self._robot = mujoco, robot
+        try:
+            vis = robot.model.vis.global_                  # the offscreen buffer must fit the image
+            vis.offheight, vis.offwidth = max(vis.offheight, VIEW_SIZE[0]), max(vis.offwidth, VIEW_SIZE[1])
+            self._renderer = mujoco.Renderer(robot.model, *VIEW_SIZE)
+        except Exception:                      # no OpenGL here: run without the view
+            self._renderer = None
+            return
+        cam = mujoco.MjvCamera()
+        u, v = geometry.to_drawing(geometry.width_mm / 2, geometry.height_mm / 2)
+        centre = board.to_base(float(u), float(v), 0.0)
+        base_xy = np.zeros(2)
+        away = centre[:2] - base_xy
+        away = away / (np.linalg.norm(away) or 1.0)
+        cam.lookat[:] = (centre + np.r_[-away * 0.15, 0.10])           # between the board and the robot
+        cam.distance = 1.5
+        # azimuth = viewing direction: from beyond the board back towards the robot, a little from the side
+        cam.azimuth = float(np.degrees(np.arctan2(-away[1], -away[0]))) + 30.0
+        cam.elevation = -35.0
+        self._cam = cam
+
+    def render(self) -> bytes | None:
+        if self._renderer is None:
+            return None
+        import cv2
+        try:
+            self._renderer.update_scene(self._robot.data, camera=self._cam)
+            ok, buf = cv2.imencode(".jpg", cv2.cvtColor(self._renderer.render(), cv2.COLOR_RGB2BGR),
+                                   [cv2.IMWRITE_JPEG_QUALITY, 80])
+            return buf.tobytes() if ok else None
+        except Exception:
+            return None
+
+    def close(self):
+        if self._renderer is not None:
+            try:
+                self._renderer.close()
+            except Exception:
+                pass
