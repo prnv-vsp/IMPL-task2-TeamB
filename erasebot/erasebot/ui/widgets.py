@@ -114,6 +114,9 @@ def run_panel(st, *, on_finish=None) -> None:
             st.progress(min(max(status.progress, 0.0), 1.0), text=text)
             if status.state == "error":
                 st.error(status.message)
+            if status.log:
+                with st.expander("Job log", expanded=status.state == "error"):
+                    st.code("\n".join(status.log[-40:]), language=None)
             runner = _runner(ss)
             image = runner.sim_view() if hasattr(runner, "sim_view") else None
             if status.forces:

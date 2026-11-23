@@ -136,8 +136,25 @@ def page(st):
     _pose_card(st)
     _home_card(st)
     widgets.run_panel(st)
-    with st.expander("Log", expanded=True):
+    _run_log(st)
+    with st.expander("App log (this browser)", expanded=False):
         st.code("\n".join(ss.log[:200]) or "Nothing yet.", language=None)
+
+
+def _run_log(st):
+    """logs/robot_runs.log: every robot / simulation job with its settings, timing, result and errors."""
+    from ..robot.runner import RUN_LOG
+    with st.expander(f"Robot run log ({RUN_LOG.parent.name}/{RUN_LOG.name})", expanded=True):
+        if not RUN_LOG.exists():
+            st.caption("No jobs yet.")
+            return
+        text = RUN_LOG.read_text(errors="replace")
+        blocks = text.split("=== ")[1:]
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        n = c1.select_slider("Show the last jobs", [1, 3, 5, 10, 20], value=3, key="runlog_n")
+        c2.download_button("Download all", text, file_name="robot_runs.log", width="stretch")
+        shown = "".join("=== " + b for b in blocks[-n:])
+        st.code(shown or "No jobs yet.", language=None)
 
 
 # ---------- live robot pose (read only) ----------
