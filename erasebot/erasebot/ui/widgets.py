@@ -44,7 +44,7 @@ def start_job(ss, strokes: StrokeList, settings: JobSettings, name: str) -> None
         ss.msg = None
     except services.NotAvailable as exc:
         ss.msg = ("warning", str(exc))
-    except Exception as exc:              # a runner refusing a job must never crash the page
+    except Exception as exc:              # a runner refusing a job (e.g. board not calibrated) must never crash the page
         ss.msg = ("error", f"Could not start {name}: {exc}")
 
 

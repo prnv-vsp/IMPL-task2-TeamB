@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .. import services
 from ..board import BoardGeometry
+from ..vision import render
 from ..vision.rectify import annotate, detect_markers, rectify
 from . import state
 
@@ -88,7 +89,7 @@ def page(st):
 def _camera_check(st, board):
     ss = st.session_state
 
-    @st.fragment(run_every=1.0 if ss.get("live_cam", True) else None)
+    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
     def live():
         try:
             frame = services.frame(ss.camera_source, board)
@@ -99,7 +100,7 @@ def _camera_check(st, board):
             st.caption("No image.")
             return
         markers = detect_markers(frame.image)
-        st.image(annotate(frame.image, markers), width="stretch",
+        st.image(render.image_to_jpeg_bytes(annotate(frame.image, markers)), width="stretch",
                  caption=f"{len(markers)}/4 markers: " + (", ".join(map(str, sorted(markers))) or "none"))
         view = rectify(frame, board, px_per_mm=1.0)
         if view is None:

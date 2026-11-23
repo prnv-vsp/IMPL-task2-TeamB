@@ -9,3 +9,4 @@ pyyaml
 pyrealsense2
 mujoco
 matplotlib
+pylibfranka==0.21.3

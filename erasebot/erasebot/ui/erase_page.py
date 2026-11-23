@@ -87,7 +87,8 @@ def _erase_settings(ss, backend: str) -> JobSettings:
     return JobSettings(backend=backend, tool="eraser", force_n=float(ss.erase_force),
                        speed_mm_s=float(ss.erase_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip,
-                       extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss)})
+                       extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
+                              "sim_speed": float(ss.sim_speed)})
 
 
 def _after_run(ss):
@@ -124,7 +125,7 @@ def _sidebar(st):
 def _camera_card(st, board):
     ss = st.session_state
 
-    @st.fragment(run_every=1.0 if ss.get("live_cam", True) else None)
+    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
     def live():
         try:
             frame = services.frame(ss.camera_source, board)
@@ -135,7 +136,7 @@ def _camera_card(st, board):
             st.caption("No image.")
             return
         markers = detect_markers(frame.image)
-        st.image(annotate(frame.image, markers), width="stretch",
+        st.image(render.image_to_jpeg_bytes(annotate(frame.image, markers)), width="stretch",
                  caption=f"{services.CAMERAS.get(ss.camera_source, ss.camera_source)} · "
                          f"{len(markers)}/4 board markers")
     live()

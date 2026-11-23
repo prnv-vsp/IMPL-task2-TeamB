@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from .. import services, station
 from ..drawing.strokes import PENS
+from ..vision import render
 from ..vision.rectify import annotate, detect_markers
 from . import state
 
@@ -256,7 +257,7 @@ def _tool_markers(st):
     ss = st.session_state
     ids = {int(ss.pen_marker_id): "pen", int(ss.eraser_marker_id): "eraser", int(ss.stand_marker_id): "stand"}
 
-    @st.fragment(run_every=1.0 if ss.get("live_cam", True) else None)
+    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
     def live():
         try:
             frame = services.frame(ss.camera_source, state.board(ss))
@@ -267,6 +268,6 @@ def _tool_markers(st):
             st.caption("No image.")
             return
         found = detect_markers(frame.image, ids_wanted=tuple(ids))
-        st.image(annotate(frame.image, found), width="stretch")
+        st.image(render.image_to_jpeg_bytes(annotate(frame.image, found)), width="stretch")
         st.caption(" · ".join(f"{'✅' if i in found else '—'} {name} ({i})" for i, name in ids.items()))
     live()

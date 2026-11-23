@@ -29,7 +29,7 @@ DEFAULTS = {
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
     "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
-    "sim_backend": "fake", "robot_ip": "172.16.0.2", "camera_source": "fake",
+    "sim_backend": "sim", "sim_speed": 2.0, "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "fake",
     "log": [], "msg": None,
 }
 
@@ -38,7 +38,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "spacing", "optimize", "pen
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
-        "approach_mm", "sim_backend", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "approach_mm", "sim_backend", "sim_speed", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
         "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
         "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm", "stand_grasp_h_mm", "pen_grasp_below_mm",
@@ -51,7 +51,8 @@ SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_s
                 "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
                 "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_slots", "stand_source",
                 "stand_marker_id", "stand_marker_mm", "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm",
-                "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "sim_backend", "robot_ip", "camera_source")
+                "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "sim_backend", "sim_speed", "cam_fps", "robot_ip",
+                "camera_source")
 
 
 def init(ss) -> None:

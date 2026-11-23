@@ -38,6 +38,7 @@ def world(board: BoardGeometry):
             _world.scribble()
             _cameras.pop("fake", None)
             _runners.pop("fake", None)
+            _runners.pop("sim", None)          # the sim draws onto the simulated board too
         return _world
 
 
@@ -134,10 +135,17 @@ def runner(backend: str, board: BoardGeometry) -> Runner:
             if "fake" not in _runners:
                 _runners["fake"] = FakeRunner(w)
             return _runners["fake"]
-        if backend == "sim":
-            raise NotAvailable("MuJoCo backend comes with Pranav's impedance control (merge to main pending).")
-        if backend == "real":
-            raise NotAvailable("Real FR3 backend comes with Pranav's pylibfranka control (merge to main pending).")
+        if backend in ("sim", "real"):
+            from .robot import link
+            from .robot.runner import ImpedanceRunner
+            try:
+                link.core()
+                link.sim_robot_class() if backend == "sim" else link.franka_robot_class()
+            except link.LinkError as exc:
+                raise NotAvailable(str(exc)) from exc
+            if backend not in _runners:
+                _runners[backend] = ImpedanceRunner(backend, world=world(board) if backend == "sim" else None)
+            return _runners[backend]
     raise NotAvailable(f"Unknown backend {backend!r}.")
 
 
