@@ -56,10 +56,11 @@ EDGE_MARGIN_PX = 15           # ignore markers with a corner this close to the i
 class Robot:
     """FR3 + hand + camera mount + D435 + board (+ tools), loaded in Pinocchio."""
 
-    def __init__(self, pen_case='none', camera_side=1):
+    def __init__(self, pen_case='none', camera_side=1, pen_length=None):
+        extra = [] if pen_length is None else [f'pen_length:={pen_length}']
         try:
             urdf = subprocess.run([sys.executable, BUILD, 'hand:=true', f'pen_case:={pen_case}',
-                                   f'camera_side:={camera_side}'],
+                                   f'camera_side:={camera_side}', *extra],
                                   check=True, capture_output=True, text=True).stdout
         except (FileNotFoundError, subprocess.CalledProcessError) as e:
             sys.exit(f'Could not build the robot model with xacro:\n{getattr(e, "stderr", "") or e}\n'

@@ -32,7 +32,8 @@ def generate_launch_description():
     robot_description = {'robot_description': ParameterValue(
         Command([BUILD, ' hand:=true sim:=true',
                  ' pen_case:=', LaunchConfiguration('pen_case'), ' tools:=', LaunchConfiguration('tools'),
-                 ' camera_side:=', LaunchConfiguration('camera_side')]),
+                 ' camera_side:=', LaunchConfiguration('camera_side'),
+                 ' pen_length:=', LaunchConfiguration('pen_length')]),
         value_type=str)}
 
     spawn_jsb = Node(package='controller_manager', executable='spawner',
@@ -45,6 +46,7 @@ def generate_launch_description():
                               description='none: empty hand (pen stands on the board), A: pen along TCP z, B: along TCP x'),
         DeclareLaunchArgument('tools', default_value='true', description='gripper attachments, pen and duster from cad/'),
         DeclareLaunchArgument('camera_side', default_value='1', description='1 or -1: which hand screw hole'),
+        DeclareLaunchArgument('pen_length', default_value='0.150', description='pen length [m] (pen_case A/B)'),
         DeclareLaunchArgument('rviz', default_value='true'),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[robot_description]),

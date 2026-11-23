@@ -179,6 +179,30 @@ planes agree with each other in that case, so the check doesn't catch it. Self-t
 board, by marker size: 50 mm 0.63 deg, 75 mm 0.43 deg, 100 mm 0.20 deg. Bigger board markers, or
 using the D435 depth for each marker's distance, would improve this.
 
+## Pen-tip (TCP) calibration: `tcp_calibration.py`
+
+After the board calibration, with the pen in the gripper along the TCP z axis (pen case A).
+The pen touches 5 points (board centre + 4 points 25 % in from the markers): it goes 30 mm
+above each along the board normal, moves down slowly (5 mm/s) and watches the force along
+the normal. Contact = first point above `--contact-force` (1 N); it stops above
+`--stop-force` (3 N) or 15 mm past the camera plane. On the real robot the FR3's own
+collision reflex (`--reflex-force`, 10 N) is a second stopper. All three are tunable.
+
+Output (`tcp_calibration.yaml`): the plane through the 5 contacts (for the nominal pen tip,
+so a pen-length error cancels out), the 4 board corners, edges and normal on that plane,
+and a pen-length estimate (only as good as the camera plane's height).
+
+```bash
+# simulation: no contact physics, force = spring model with a hidden true pen (145 mm)
+ros2 launch sim/sim.launch.py pen_case:=A pen_length:=0.145
+python3 tcp_calibration.py --sim --yes --pen-length 0.150 --board board_calibration.yaml
+# real robot (pylibfranka, lab PC with the real-time kernel; asks before moving)
+python3 tcp_calibration.py --ip 172.16.0.2 --pen-length 0.150 --board board_calibration.yaml
+```
+
+In simulation: touched plane within 0.02 deg of the true board (camera plane 0.79 deg),
+contacts within 0.11 mm of the fitted plane, all 0.5 mm deep (= 1 N / the 2 N/mm sim spring).
+
 ## Known limits
 
 - **hand -> camera comes from CAD.** Expect a few mm of error until a hand-eye calibration
