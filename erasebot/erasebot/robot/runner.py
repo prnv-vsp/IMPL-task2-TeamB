@@ -369,7 +369,7 @@ class ImpedanceRunner:
                                "Pick and place comes next.")
         if tool == "eraser" and not dry:
             from .gripper_link import status as gripper_status
-            g = gripper_status(job.settings.robot_ip)
+            g = gripper_status(job.settings.robot_ip, "eraser")
             self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']}")
             if not g["ok"]:
                 raise RuntimeError(f"The eraser is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']} "

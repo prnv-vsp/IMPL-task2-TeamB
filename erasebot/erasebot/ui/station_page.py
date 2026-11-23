@@ -52,11 +52,17 @@ def slot_problems(ss) -> list[str]:
 # ---------- actions ----------
 def _gripper(ss, what):
     from ..robot import gripper_link
+    tool = ss.get("grip_tool", "pen")
     try:
-        ss.gripper_state = (gripper_link.status(ss.robot_ip) if what == "status"
-                            else gripper_link.action(ss.robot_ip, what, float(ss.grasp_force)))
-        if what == "grasp" and ss.gripper_state["ok"]:
-            ss.held_tool = "eraser"
+        before = gripper_link.expected(tool)
+        ss.gripper_state = (gripper_link.status(ss.robot_ip, tool) if what == "status"
+                            else gripper_link.action(ss.robot_ip, what, float(ss.grasp_force), tool))
+        gs = ss.gripper_state
+        if what in ("grasp", "measure") and gs["grasped"] and tool == "pen" and (before is None or what == "measure"):
+            ss.msg = ("success", f"Pen held at {gs['width_mm']:.1f} mm: saved as the pen's grasp width "
+                                 "(config/gripper.json). Next grasps expect it ± 3 mm.")
+        if what in ("grasp", "measure") and gs["ok"]:
+            ss.held_tool = "eraser" if tool == "eraser" else ss.pen
     except Exception as exc:
         ss.msg = ("error", f"Gripper: {exc}. Robot reachable, FCI on?")
 
@@ -178,18 +184,30 @@ def page(st):
             x, y, z, _ = ss.eraser_pose
             st.caption(f"Last seen at x {x:.3f}, y {y:.3f}, z {z:.3f} m. Located again before each pick.")
         st.markdown("**Gripper (Franka Hand)**")
-        g1, g2, g3, g4 = st.columns(4)
-        for col, what in zip((g1, g2, g3), ("home", "open", "grasp")):
+        from ..robot import gripper_link
+        pen_w = gripper_link.saved().get("pen_width_mm")
+        st.radio("Tool in the fingers", ["pen", "eraser"], key="grip_tool", horizontal=True,
+                 format_func=lambda t: f"pen ({pen_w:.1f} mm)" if t == "pen" and pen_w else
+                 ("pen (width not measured yet)" if t == "pen" else "eraser (9.4 mm)"),
+                 help="The gripper must know the width it closes to: off by more than the tolerance it reports "
+                      "the grasp as failed and lets go (the fingers open a little).")
+        g1, g2, g3, g4, g5 = st.columns(5)
+        for col, what in zip((g1, g2, g3, g4), ("home", "open", "grasp", "measure")):
             col.button(what.capitalize(), on_click=_gripper, args=(ss, what), width="stretch", key=f"grip_{what}",
                        help={"home": "After power-on: open fully and close once (calibrates the width).",
-                             "open": "Open to 40 mm: put the handle in the V of the fingers.",
-                             "grasp": "Close on the handle at the expected width and force."}[what])
-        g4.button("Status", on_click=_gripper, args=(ss, "status"), width="stretch", key="grip_status")
+                             "open": "Open to 40 mm: put the tool's adapter between the fingers.",
+                             "grasp": "Close on the tool at its width and the grasp force. A pen whose width is not "
+                                      "measured yet is held at any width and measured.",
+                             "measure": "Close on whatever is there with the grasp force and save the width as the "
+                                        "pen's (do it once per pen / adapter)."}[what])
+        g5.button("Status", on_click=_gripper, args=(ss, "status"), width="stretch", key="grip_status")
         gs = ss.get("gripper_state")
         if gs:
+            exp = (f"expected {gs['expected_mm']:.1f} ± {gs['tol_mm']:.0f} mm" if gs["expected_mm"] is not None
+                   else "width not measured yet")
             (st.success if gs["ok"] else st.warning)(
-                f"{gs['width_mm']:.1f} mm, grasped {gs['grasped']} (expected {gs['expected_mm']:.1f} ± "
-                f"{gs['tol_mm']:.0f} mm)" + ("" if gs["ok"] else ": the tool is not in the V of the fingers"))
+                f"{gs['tool']}: {gs['width_mm']:.1f} mm, grasped {gs['grasped']} ({exp})"
+                + ("" if gs["ok"] else ": not held. Is the adapter between the fingers? For a new pen: Measure."))
         st.markdown("**Test**")
         c1, c2, c3 = st.columns(3)
         c1.button("Pick pen", on_click=_needs_robot, args=(ss, "Picking"), width="stretch")

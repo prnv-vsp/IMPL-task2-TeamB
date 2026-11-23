@@ -23,7 +23,7 @@ DEFAULTS = {
     "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
     "detector_name": "zhenghao", "compressor_name": "zhenghao", "planner_name": "zhenghao rows",
     # station (Station mode)
-    "held_tool": "none", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
+    "held_tool": "none", "grip_tool": "pen", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
     "slot_1": DEFAULT_PEN, "slot_2": "empty", "slot_3": "empty", "slot_4": "empty",
     "pen_marker_id": 4, "pen_marker_mm": 11.0, "eraser_marker_id": 5, "eraser_marker_mm": 16.0,
     "stand_method": "teach", "stand_slots": {}, "stand_source": None, "eraser_pose": None,
@@ -41,7 +41,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_m
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
-        "approach_mm", "dry_run", "dry_height_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s",
+        "approach_mm", "grip_tool", "dry_run", "dry_height_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s",
         "rel_square_mm", "rel_square_speed", "safe_relative", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
         "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
