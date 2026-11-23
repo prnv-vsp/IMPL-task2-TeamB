@@ -115,7 +115,7 @@ def page(st):
         c2.number_input("Drawing speed (mm/s)", 5.0, 200.0, step=5.0, key="pen_speed")
         c1.number_input("Travel speed (mm/s)", 20.0, 400.0, step=10.0, key="travel_speed",
                         help="Tool up, between strokes. Also used when erasing.")
-        c2.number_input("Lift (mm)", 5.0, 100.0, step=5.0, key="lift_mm", help="Tool height between strokes.")
+        c2.number_input("Lift (mm)", 5.0, 100.0, step=1.0, key="lift_mm", help="Tool height between strokes.")
     with right, st.container(border=True):
         st.markdown("**Safety**")
         st.caption("The control loop stops cleanly on: force along the normal > 25 N, tool below the board, "

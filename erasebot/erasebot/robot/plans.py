@@ -117,16 +117,18 @@ class PathPlan:
 class MotionSettings:
     push_n: float                 # force while in contact
     speed: float                  # m/s in contact
-    travel: float = 0.15          # m/s tool up
-    lift: float = 0.02            # m above the board between strokes
+    travel: float = 0.25          # m/s tool up
+    lift: float = 0.012           # m above the board between strokes
     entry: float = 0.10           # m above the board when arriving / leaving
-    vertical: float = 0.03        # m/s up and down above `approach`
-    approach: float = 0.010       # m: settle here, then creep down...
-    approach_speed: float = 0.008 # ...at this speed (m/s), ending on the surface
-    settle_s: float = 0.3         # s to settle at `approach` before creeping
+    vertical: float = 0.035       # m/s up and down above `approach`
+    approach: float = 0.008       # m: settle here, then creep down...
+    approach_speed: float = 0.010 # ...at this speed (m/s), ending on the surface
+    settle_s: float = 0.25        # s to settle at `approach` before creeping
     depth: float = 0.005          # m: target below the surface while in contact (see above)
-    press_s: float = 0.4          # s to ramp the push up and down, standing still
-    min_move_s: float = 0.8       # s: short up/down and travel moves take at least this long
+    press_s: float = 0.3          # s to ramp the push up and down, standing still
+    min_move_s: float = 0.6       # s: short up/down and travel moves take at least this long
+    # Tuned in the sim on IMPL (3 N): 71 s instead of 87 s, peak 17 N, 91 % contact. Faster landing (15-20 mm/s,
+    # shorter settling) saved a few more seconds but gave 21-32 N peaks and a safety stop.
 
 
 def strokes_plan(geometry: BoardGeometry, board, strokes: list[Stroke], start_pos, R_start,

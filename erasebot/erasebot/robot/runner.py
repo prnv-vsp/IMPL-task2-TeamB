@@ -70,6 +70,9 @@ class ImpedanceRunner:
 
     def sim_view(self) -> bytes | None:
         """The newest image of the MuJoCo scene (JPEG), while and after a sim job; None for the real robot."""
+        view = getattr(self, "_current_view", None)
+        if view is not None:
+            return view.image()
         with self._lock:
             return self._view
 
@@ -96,7 +99,7 @@ class ImpedanceRunner:
             strokes = job.strokes.strokes
             ms = MotionSettings(push_n=st.force_n, speed=st.speed_mm_s / 1000, travel=st.travel_mm_s / 1000,
                                 lift=st.lift_mm / 1000, entry=config.ENTRY_HEIGHT,
-                                press_s=0.4 if tool == "pen" else config.PRESS_TIME,
+                                press_s=MotionSettings.press_s if tool == "pen" else config.PRESS_TIME,
                                 depth=0.005 if tool == "pen" else 0.002)
             if self.backend == "real":
                 scale = config.REAL["speed_scale"]
@@ -113,9 +116,9 @@ class ImpedanceRunner:
             self._update(message="running")
 
             tap = _Tap(robot)
-            view = _View(robot, board, job.board) if self.backend == "sim" and st.extra.get("sim_view", True) else None
-            view_every = 1.0 / max(1.0, float(st.extra.get("sim_fps", VIEW_FPS)))
-            last_view = [0.0]
+            view = (_View(robot, board, job.board, float(st.extra.get("sim_fps", VIEW_FPS)))
+                    if self.backend == "sim" and st.extra.get("sim_view", True) else None)
+            self._current_view = view
             window = None
             if self.backend == "sim" and st.extra.get("sim_window"):
                 from .sim_window import SimWindow
@@ -145,12 +148,8 @@ class ImpedanceRunner:
                     if not window.is_running() and t > 5.0:             # closed by the user (after start-up)
                         return False
                     window.send(robot.data.qpos)
-                if view is not None and time.perf_counter() - last_view[0] > view_every:
-                    last_view[0] = time.perf_counter()
-                    img = view.render()
-                    if img is not None:
-                        with self._lock:
-                            self._view = img
+                if view is not None:
+                    view.update(robot.data.qpos)
                 if self.backend == "sim" and speed > 0:                 # pace the sim for the live view
                     lag = t / speed - (time.perf_counter() - t0)
                     if lag > 0:
@@ -163,11 +162,11 @@ class ImpedanceRunner:
                 if window is not None:
                     window.close(keep_open=True)                         # the user closes it when done
             if view is not None:
-                img = view.render()
-                if img is not None:
-                    with self._lock:
-                        self._view = img
+                view.update(robot.data.qpos)
                 view.close()
+                with self._lock:
+                    self._view = view.image()
+                self._current_view = None
             if trace is not None:
                 trace.flush()
             if reason.startswith("stopped"):
@@ -250,46 +249,75 @@ class _Trace:
 
 
 class _View:
-    """Offscreen MuJoCo render of the sim, looking at the board from the far side (the robot faces the camera)."""
+    """Offscreen MuJoCo render of the sim in its own thread, looking at the board from the far side.
 
-    def __init__(self, robot, board, geometry):
+    The sim only hands over its joint angles (cheap); the view thread copies them into its own MjData and renders,
+    so rendering never slows the control loop down.
+    """
+
+    def __init__(self, robot, board, geometry, fps: float = VIEW_FPS):
         import mujoco
-        self._mj, self._robot = mujoco, robot
-        try:
-            vis = robot.model.vis.global_                  # the offscreen buffer must fit the image
-            vis.offheight, vis.offwidth = max(vis.offheight, VIEW_SIZE[0]), max(vis.offwidth, VIEW_SIZE[1])
-            self._renderer = mujoco.Renderer(robot.model, *VIEW_SIZE)
-        except Exception:                      # no OpenGL here: run without the view
-            self._renderer = None
-            return
+        self._mj, self._model = mujoco, robot.model
+        self._data = mujoco.MjData(robot.model)
+        self._q = None
+        self._image: bytes | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._every = 1.0 / max(1.0, fps)
         cam = mujoco.MjvCamera()
         u, v = geometry.to_drawing(geometry.width_mm / 2, geometry.height_mm / 2)
         centre = board.to_base(float(u), float(v), 0.0)
-        base_xy = np.zeros(2)
-        away = centre[:2] - base_xy
-        away = away / (np.linalg.norm(away) or 1.0)
+        away = centre[:2] / (np.linalg.norm(centre[:2]) or 1.0)
         cam.lookat[:] = (centre + np.r_[-away * 0.15, 0.10])           # between the board and the robot
         cam.distance = 1.5
         # azimuth = viewing direction: from beyond the board back towards the robot, a little from the side
         cam.azimuth = float(np.degrees(np.arctan2(-away[1], -away[0]))) + 30.0
         cam.elevation = -35.0
         self._cam = cam
+        self.update(robot.data.qpos)
+        self._thread = threading.Thread(target=self._loop, name="sim-view", daemon=True)
+        self._thread.start()
 
-    def render(self) -> bytes | None:
-        if self._renderer is None:
-            return None
+    def update(self, qpos):
+        with self._lock:
+            self._q = np.array(qpos, float)
+
+    def image(self) -> bytes | None:
+        with self._lock:
+            return self._image
+
+    def _loop(self):
         import cv2
+        mj = self._mj
         try:
-            self._renderer.update_scene(self._robot.data, camera=self._cam)
-            ok, buf = cv2.imencode(".jpg", cv2.cvtColor(self._renderer.render(), cv2.COLOR_RGB2BGR),
-                                   [cv2.IMWRITE_JPEG_QUALITY, 80])
-            return buf.tobytes() if ok else None
-        except Exception:
-            return None
-
-    def close(self):
-        if self._renderer is not None:
+            vis = self._model.vis.global_                  # the offscreen buffer must fit the image
+            vis.offheight, vis.offwidth = max(vis.offheight, VIEW_SIZE[0]), max(vis.offwidth, VIEW_SIZE[1])
+            renderer = mj.Renderer(self._model, *VIEW_SIZE)
+        except Exception:                                  # no OpenGL here: no view
+            return
+        try:
+            while True:
+                t0 = time.perf_counter()
+                with self._lock:
+                    q = self._q
+                if q is not None:
+                    self._data.qpos[:] = q
+                    mj.mj_kinematics(self._model, self._data)
+                    renderer.update_scene(self._data, camera=self._cam)
+                    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(renderer.render(), cv2.COLOR_RGB2BGR),
+                                           [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    if ok:
+                        with self._lock:
+                            self._image = buf.tobytes()
+                if self._stop.is_set():                    # one last image after the stop request
+                    break
+                self._stop.wait(max(0.0, self._every - (time.perf_counter() - t0)))
+        finally:
             try:
-                self._renderer.close()
+                renderer.close()
             except Exception:
                 pass
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(timeout=2)

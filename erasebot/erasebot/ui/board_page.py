@@ -147,6 +147,16 @@ def page(st):
             st.caption("Size comes from the calibration. Remove it to type a size.")
 
     state.message(st)
+    if board.calibrated:
+        where = f"calibration ({board.source})"
+    elif ss.get("auto_size") and ss.get("size_meas"):
+        where = f"measured with the camera ({ss.size_meas['how']}, {ss.size_meas['stamp']})"
+    else:
+        where = "typed in"
+    c = st.columns([1, 1, 2.5], vertical_alignment="bottom")
+    c[0].metric("Width (marker 0 → 1)", f"{board.width_mm:.1f} mm")
+    c[1].metric("Height (marker 0 → 3)", f"{board.height_mm:.1f} mm")
+    c[2].caption(f"Board size between the marker centres, from the {where}.")
     left, right = st.columns([1, 1.2], gap="medium")
     with left:
         with st.container(border=True):

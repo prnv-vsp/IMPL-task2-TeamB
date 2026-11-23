@@ -16,7 +16,7 @@ DEFAULTS = {
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
     "fill_on": False, "svg_key": None, "place": None, "aspect": 1.0, "last_nonce": None,
     # pen motion (Robot mode)
-    "pen_force": 3.0, "pen_speed": 50.0, "travel_speed": 150.0, "lift_mm": 20.0,
+    "pen_force": 3.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
     # erasing (Erase mode)
     "eraser_mm": 35.0, "erase_force": 10.0, "erase_speed": 80.0, "px_per_mm": 2.0,
     "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
@@ -29,7 +29,7 @@ DEFAULTS = {
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
     "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
-    "sim_backend": "sim", "sim_speed": 2.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
+    "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,
 }
 
