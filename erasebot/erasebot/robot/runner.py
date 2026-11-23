@@ -148,8 +148,9 @@ class ImpedanceRunner:
             self._update(state="error", tool_down=False, message=f"{type(exc).__name__}: {exc}")
 
     def _robot(self, job, tool, board, config):
-        if self.backend == "sim":
-            return link.sim_robot_class()(board)
+        if self.backend == "sim":                 # the simulated arm starts at the home pose
+            from . import home
+            return link.sim_robot_class()(board, q0=home.q_rad(home.load()["q_deg"]))
         FrankaRobot = link.franka_robot_class()
         if job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
             raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now'). "

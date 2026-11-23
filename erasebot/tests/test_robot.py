@@ -76,6 +76,23 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(PathPlan(np.eye(3), np.eye(3)).duration, 0.0)
 
 
+class HomeTests(unittest.TestCase):
+    def test_save_load_and_checks(self):
+        import tempfile
+        from pathlib import Path
+        from erasebot.robot import home
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "robot_home.json"
+            self.assertEqual(home.load(f)["q_deg"], home.DEFAULT_DEG)          # no file: ready pose
+            home.save([10, -30, 0, -120, 0, 95, 40], "test", f)
+            self.assertEqual(home.load(f)["q_deg"], [10, -30, 0, -120, 0, 95, 40])
+            self.assertEqual(home.parse("0; -45 0,-135, 0, 90 45"), home.DEFAULT_DEG)
+            with self.assertRaises(ValueError):
+                home.parse("1, 2, 3")
+            with self.assertRaises(ValueError):
+                home.check([0, -45, 0, 0, 0, 90, 45])                          # joint 4 at 0 deg: outside
+
+
 class SimRunTests(unittest.TestCase):
     def test_one_line_in_mujoco(self):
         from erasebot.robot import link

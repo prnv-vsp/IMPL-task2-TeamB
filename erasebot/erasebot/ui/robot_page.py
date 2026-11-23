@@ -78,6 +78,7 @@ def page(st):
                    "tool near the board outside the area, speed > 0.5 m/s, tracking error > 10 cm, tilt > 15°. "
                    "Keep a hand on the external stop on the real robot.")
     _pose_card(st)
+    _home_card(st)
     widgets.run_panel(st)
     with st.expander("Log", expanded=True):
         st.code("\n".join(ss.log[:200]) or "Nothing yet.", language=None)
@@ -126,3 +127,66 @@ def _pose_card(st):
                        + f" · external force (N): {', '.join(f'{v:.1f}' for v in p.f_ext)} · mode {p.mode}"
                        + (f" · gripper {p.gripper_mm:.1f} mm" if p.gripper_mm is not None else ""))
         live()
+
+
+# ---------- home pose (config/robot_home.json) ----------
+def _home_text(q):
+    return ", ".join(f"{v:g}" for v in q)
+
+
+def _home_save_typed(ss):
+    from ..robot import home
+    try:
+        data = home.save(home.parse(ss.home_text), "typed in the UI")
+    except ValueError as exc:
+        ss.msg = ("error", str(exc))
+        return
+    state.log(ss, "Home pose saved (typed)")
+    ss.msg = ("success", "Home pose saved to config/robot_home.json.")
+    ss.home_text = _home_text(data["q_deg"])
+
+
+def _home_from_robot(ss):
+    from ..robot import home
+    from ..robot.pose import MONITOR, connect, to_pose
+    try:
+        if MONITOR.running and MONITOR.pose is not None and MONITOR.ip == ss.robot_ip:
+            pose = MONITOR.pose
+        else:
+            if services.busy() == "real":
+                raise RuntimeError("A job runs on the robot.")
+            robot, _ = connect(ss.robot_ip)
+            pose = to_pose(robot.read_once())
+        data = home.save(pose.q_deg, f"robot pose at {ss.robot_ip}")
+    except Exception as exc:
+        ss.msg = ("error", f"Could not take the robot pose: {exc}. Is FCI activated in Desk?")
+        return
+    ss.home_text = _home_text(data["q_deg"])
+    state.log(ss, "Home pose saved from the robot")
+    ss.msg = ("success", "The robot's current pose is the new home pose (config/robot_home.json).")
+
+
+def _home_reset(ss):
+    from ..robot import home
+    data = home.save(home.DEFAULT_DEG, "Franka ready pose (reset)")
+    ss.home_text = _home_text(data["q_deg"])
+    ss.msg = ("success", "Home pose reset to Franka's ready pose.")
+
+
+def _home_card(st):
+    ss = st.session_state
+    from ..robot import home
+    data = home.load()
+    ss.setdefault("home_text", _home_text(data["q_deg"]))
+    with st.container(border=True):
+        st.markdown("**Home pose** · jobs start from and end here")
+        st.text_input("Joint angles 1 to 7 (degrees)", key="home_text",
+                      help="Saved in erasebot/config/robot_home.json, shared through git.")
+        c1, c2, c3 = st.columns(3)
+        c1.button("Save these angles", on_click=_home_save_typed, args=(ss,), width="stretch")
+        c2.button("Use the robot's current pose", on_click=_home_from_robot, args=(ss,), type="primary",
+                  width="stretch", help="Guide the arm there (Desk, Programming mode), activate FCI, then click. "
+                                        "Reads only, the robot does not move.")
+        c3.button("Reset to ready pose", on_click=_home_reset, args=(ss,), width="stretch")
+        st.caption(f"Saved: {_home_text(data['q_deg'])} · from {data['source']}"
+                   + (f", {data['stamp']}" if data.get("stamp") else ""))
