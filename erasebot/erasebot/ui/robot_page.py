@@ -114,8 +114,8 @@ def page(st):
                        "no tool needed. For trying a trajectory on the real robot first.")
         st.number_input("Dry run height (mm)", 20.0, 200.0, step=10.0, key="dry_height_mm", disabled=not ss.dry_run)
         with st.expander("Real robot controller"):
-            st.caption("Defaults = what drove the square on the FR3 (Yash's run_square.py): stiffness x1.0, "
-                       "rotation x1.0, no integral, full speed, hold 1.5 s at the end.")
+            st.caption("Defaults = tested on the FR3 (2026-11-23): stiffness x0.5, rotation x0.5, no integral, "
+                       "full speed, hold 1.5 s at the end.")
             st.slider("Stiffness scale", 0.2, 1.5, step=0.1, key="real_gain_scale",
                       help="x K_TRANS (800/800/400 N/m). Lower: the arm hangs further behind its target.")
             st.slider("Rotation stiffness scale", 0.2, 1.5, step=0.1, key="real_rot_gain_scale",
@@ -127,7 +127,7 @@ def page(st):
             st.number_input("Hold at the end (s)", 0.5, 5.0, step=0.5, key="real_settle_s",
                             help="Hold the last point this long before finishing: with 0.5 s the run ended while "
                                  "the arm was still moving.")
-            st.button("Back to the run_square values", on_click=_controller_defaults, args=(ss,), width="stretch")
+            st.button("Back to the tested values", on_click=_controller_defaults, args=(ss,), width="stretch")
         st.subheader("Simulate")
         st.radio("Simulate buttons run in", [k for k in services.BACKENDS if k != "real"], key="sim_backend",
                  format_func=services.BACKENDS.get, disabled=services.busy() is not None,

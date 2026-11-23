@@ -30,7 +30,7 @@ DEFAULTS = {
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
     "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
-    "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 1.0, "real_rot_gain_scale": 1.0, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
+    "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 0.5, "real_rot_gain_scale": 0.5, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
     "rel_square_mm": 100.0, "rel_square_speed": 100.0, "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,
 }
@@ -62,8 +62,8 @@ SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_s
 
 def real_controller(ss) -> dict:
     """The real-robot controller settings every job carries in JobSettings.extra (Robot mode, "Real robot
-    controller"). Defaults = what worked on the FR3 with Yash's run_square.py: stiffness x1.0, rotation x1.0,
-    no integral, settle 1.5 s at the end."""
+    controller"). Defaults = tested on the FR3 (2026-11-23): stiffness x0.5, rotation x0.5, no integral, full speed,
+    settle 1.5 s at the end."""
     return {"real_gain_scale": float(ss.real_gain_scale), "real_rot_gain_scale": float(ss.real_rot_gain_scale),
             "real_ki": float(ss.real_ki), "real_speed_scale": float(ss.real_speed_scale),
             "real_settle_s": float(ss.real_settle_s)}

@@ -25,8 +25,10 @@ RUN_LOG = Path(__file__).resolve().parents[2] / "logs" / "robot_runs.log"
 CONTACT_HEIGHT = 0.001        # m: below this (and pushing) the tool counts as touching the board
 CONTACT_FORCE = 0.3           # N
 STATUS_EVERY = 20             # ticks (ms of robot time) between status updates
-FORCE_HISTORY_S = 15.0
-REAL_TRAVEL_MAX = 0.15        # m/s average for free moves on the real robot (run_square)        # seconds of force kept for the live plot
+FORCE_HISTORY_S = 15.0        # seconds of force kept for the live plot
+REAL_TRAVEL_MAX = 0.15        # m/s average for free moves on the real robot (run_square)
+REAL_GAIN = 0.5               # stiffness scale (x K_TRANS 800/800/400 N/m), tested on the FR3 2026-11-23
+REAL_ROT_GAIN = 0.5           # rotation stiffness scale (x K_ROT 150 Nm/rad), tested on the FR3 2026-11-23
 VIEW_FPS = 10                 # sim only: default frame rate of the 3D view in the app
 VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
@@ -147,9 +149,9 @@ class ImpedanceRunner:
             if self.backend == "sim":
                 ctrl = CartesianImpedance(s0.q, gain_scale=1.0, ki=config.KI_TRANS)
             else:
-                # Defaults = what drove Yash's run_square on the FR3: stiffness x1, rotation x1, no integral
-                gain = float(st.extra.get("real_gain_scale", 1.0))
-                rot = float(st.extra.get("real_rot_gain_scale", config.REAL["rot_gain_scale"]))
+                # Defaults = tested on the FR3 (2026-11-23): stiffness x0.5, rotation x0.5, no integral
+                gain = float(st.extra.get("real_gain_scale", REAL_GAIN))
+                rot = float(st.extra.get("real_rot_gain_scale", REAL_ROT_GAIN))
                 ki = float(st.extra.get("real_ki", config.REAL["ki"]))
                 ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=rot)
                 self._log(f"real robot: stiffness x{gain:g}, rotation x{rot:g}, integral {ki:g}, "
@@ -290,8 +292,8 @@ class ImpedanceRunner:
             if reach > config.SAFETY["max_reach"]:
                 raise RuntimeError(f"Not started: the square reaches {reach:.2f} m from the base "
                                    f"(> {config.SAFETY['max_reach']} m). Guide the arm closer to the robot.")
-            gain = float(st.extra.get("real_gain_scale", 1.0))
-            rot = float(st.extra.get("real_rot_gain_scale", 1.0))
+            gain = float(st.extra.get("real_gain_scale", REAL_GAIN))
+            rot = float(st.extra.get("real_rot_gain_scale", REAL_ROT_GAIN))
             ki = float(st.extra.get("real_ki", 0.0))
             ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=rot)
             self._log(f"test square (no board): {size * 100:.0f} cm at z = {s0.ee_pos[2]:.3f} m, {speed:.2f} m/s, "
