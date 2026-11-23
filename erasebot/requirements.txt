@@ -1,5 +1,6 @@
 # Core: the UI needs these (start_erasebot.sh stops if they fail)
-streamlit==1.66.1
+streamlit==1.66.1; python_version >= "3.11"
+streamlit==1.65.0; python_version < "3.11"     # Ubuntu 22.04 (lab PCs) has Python 3.10
 svgpathtools==1.8.0
 shapely==2.1.2
 webcolors==25.10.0

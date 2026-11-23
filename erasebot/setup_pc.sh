@@ -17,7 +17,7 @@ warn() { echo "  [warn] $*"; }
 die()  { echo "  [FAIL] $*"; echo "Details: erasebot/$LOG"; exit 1; }
 
 echo "== 1/4 System"
-PY=python3
+PY="${PYTHON:-python3}"                        # PYTHON=/path/to/python3.x ./setup_pc.sh to pick one
 command -v $PY >/dev/null || die "python3 is not installed: sudo apt install python3"
 $PY -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
     || die "Python $($PY -V 2>&1 | cut -d' ' -f2) is too old: 3.10 or newer is needed (Ubuntu 22.04 has 3.10)."
@@ -46,15 +46,23 @@ if [ ! -x .venv/bin/python ] || ! .venv/bin/python -c 'import sys' 2>/dev/null; 
     fi
 fi
 ok ".venv ($(.venv/bin/python -V))"
-.venv/bin/python -m pip install -q --upgrade pip >>"$LOG" 2>&1
+PYTAG="py$(.venv/bin/python -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')"
+PIPX=""
+if [ -d "offline_wheels/$PYTAG" ]; then                 # made with make_offline_bundle.sh on a PC with internet
+    PIPX="--no-index --find-links offline_wheels/$PYTAG"
+    ok "installing offline from offline_wheels/$PYTAG"
+fi
+.venv/bin/python -m pip install -q $PIPX --upgrade pip >>"$LOG" 2>&1
 echo "  installing the UI packages (a minute)..."
-.venv/bin/python -m pip install -r requirements.txt >>"$LOG" 2>&1 \
-    || { tail -20 "$LOG"; die "UI packages failed (no internet? proxy?)"; }
+.venv/bin/python -m pip install $PIPX -r requirements.txt >>"$LOG" 2>&1 \
+    || { tail -5 "$LOG"; die "UI packages failed (the lines above say why). No internet on this PC? Either connect it (Wi-Fi / proxy:
+         export https_proxy=http://PROXY:PORT), or on a PC with internet run  ./make_offline_bundle.sh $(.venv/bin/python -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
+         and copy erasebot/offline_wheels/$PYTAG here (USB stick), then run ./setup_pc.sh again."; }
 ok "UI packages"
 
 echo "== 3/4 Robot, camera, simulation (optional)"
 for pkg in $(grep -v '^\s*#' requirements-robot.txt | grep -v '^\s*$'); do
-    if .venv/bin/python -m pip install "$pkg" >>"$LOG" 2>&1; then ok "$pkg"; else warn "$pkg not installed"; fi
+    if .venv/bin/python -m pip install $PIPX "$pkg" >>"$LOG" 2>&1; then ok "$pkg"; else warn "$pkg not installed"; fi
 done
 
 echo "== 4/4 Check"
