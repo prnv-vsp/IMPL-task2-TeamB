@@ -1,7 +1,7 @@
 """Touch calibration of the tool tip on the board (port of Yash's tcp_calibration.py onto Pranav's control loop).
 
 After the camera calibration, the tool (pen) touches 5 points: the centre and 4 points 25 % in from the corners.
-For each:  move above it -> descend along the board normal at 5 mm/s -> stop at 3 N, or give up 15 mm below the
+For each:  move above it -> descend along the board normal at 2 mm/s -> stop at 3 N, or give up 15 mm below the
 camera plane -> back up. Contact = where the final force rise (above 1 N, minus the in-air force) starts: a line
 through the rise extrapolated to 0 N (Yash takes the 1 N point, which sits 1 N / stiffness too deep on a springy
 pen holder).  A plane through the contacts gives the board as the tool really meets it: offset and
@@ -61,7 +61,7 @@ class TouchResult:
 
 
 class TouchPlan:
-    def __init__(self, geometry: BoardGeometry, board, start_pos, R_start, speed=0.005, travel=0.15,
+    def __init__(self, geometry: BoardGeometry, board, start_pos, R_start, speed=0.002, travel=0.15,
                  f_contact=1.0, f_stop=3.0):
         self.board, self.speed, self.f_contact, self.f_stop = board, speed, f_contact, f_stop
         self.R0 = np.asarray(R_start, float)

@@ -120,7 +120,7 @@ class ImpedanceRunner:
             if touch:
                 from .touch import TouchPlan
                 plan = TouchPlan(job.board, board, s0.ee_pos, s0.ee_rot,
-                                 speed=float(st.extra.get("touch_speed", 0.005)),
+                                 speed=float(st.extra.get("touch_speed", 0.002)),
                                  f_contact=float(st.extra.get("touch_contact_n", 1.0)),
                                  f_stop=float(st.extra.get("touch_stop_n", 3.0)))
                 pts = np.array([job.board.to_drawing(*xy) for _, xy in plan.targets])

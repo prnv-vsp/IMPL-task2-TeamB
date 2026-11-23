@@ -11,7 +11,7 @@ from ..drawing.strokes import DEFAULT_PEN
 DEFAULTS = {
     # board (Board mode)
     "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0, "auto_size": True, "size_meas": None,
-    "touch_speed_mm": 5.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None,
+    "touch_speed_mm": 2.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None,
     "calib_T": None, "calib_source": None, "calib_warnings": [],
     # drawing (Drawing mode)
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
