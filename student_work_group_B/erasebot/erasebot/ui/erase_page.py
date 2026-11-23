@@ -1,0 +1,247 @@
+"""Erase mode: see the board through the camera, find the ink, plan the eraser path, erase, check.
+
+Steps: 1 Look (camera -> ink on the board -> grid), 2 Plan (eraser path), 3 Erase (runner), 4 Check (look again,
+compare). The board view shows the rectified photo, the detected ink in the drawing style, the grid cells and the
+path, with a faint mm grid on top.
+"""
+from __future__ import annotations
+
+from .. import pipeline, services
+from ..contracts import JobSettings
+from ..drawing.strokes import ERASER_COLOR, PENS
+from ..vision import render
+from ..vision.rectify import annotate, detect_markers
+from . import state, widgets
+
+LAYERS = ["Photo", "Ink", "Cells", "Path"]
+
+
+# ---------- actions (button callbacks) ----------
+def _look(ss, store="erase_before"):
+    board = state.board(ss)
+    try:
+        frame = services.frame(ss.camera_source, board, max_age_s=0.0)
+        if frame is None:
+            raise pipeline.PipelineError("The camera returned no image.")
+        result = pipeline.analyse(frame, board, services.detector(ss.get("detector_name", "fake")),
+                                  services.compressor(ss.get("compressor_name", "fake")),
+                                  float(ss.eraser_mm), float(ss.px_per_mm))
+    except (pipeline.PipelineError, services.NotAvailable) as exc:
+        ss.msg = ("error", str(exc))
+        return None
+    ss[store] = result
+    state.log(ss, f"Looked at the board: {result.cells} cells with ink, {result.ink_fraction:.1%} of the board")
+    return result
+
+
+def _look_and_plan(ss):
+    ss.erase_after = None
+    ss.erase_path = None
+    result = _look(ss)
+    if result is not None:
+        _plan(ss)
+
+
+def _plan(ss):
+    before = ss.get("erase_before")
+    if before is None:
+        ss.msg = ("warning", "Look at the board first.")
+        return
+    try:
+        path = pipeline.plan(before, state.board(ss), services.planner(ss.get("planner_name", "fake")),
+                             float(ss.eraser_mm))
+    except Exception as exc:
+        ss.msg = ("error", f"Planning failed: {exc}")
+        return
+    ss.erase_path = path
+    state.log(ss, f"Planned {len(path.strokes)} eraser strokes, {path.length / 1000:.2f} m")
+    if not path.strokes:
+        ss.msg = ("success", "Nothing to erase: the board is clean.")
+
+
+def _check(ss):
+    after = _look(ss, "erase_after")
+    before = ss.get("erase_before")
+    if after is None or before is None:
+        return
+    rest = pipeline.residual(before, after)
+    ss.erase_rest = rest
+    if rest == 0:
+        ss.msg = ("success", "Clean: no ink left where there was ink before.")
+    else:
+        ss.msg = ("warning", f"{rest:.0%} of the inked cells still show ink. Use Erase the rest.")
+    state.log(ss, f"Check: {rest:.0%} of the inked cells left")
+
+
+def _erase_rest(ss):
+    """Next round: the last check becomes the new starting point."""
+    if ss.get("erase_after") is None:
+        return
+    ss.erase_before, ss.erase_after = ss.erase_after, None
+    ss.erase_round = ss.get("erase_round", 1) + 1
+    _plan(ss)
+
+
+def _erase_settings(ss, backend: str) -> JobSettings:
+    from .drawing_page import station_settings
+    return JobSettings(backend=backend, tool="eraser", force_n=float(ss.erase_force),
+                       speed_mm_s=float(ss.erase_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
+                       robot_ip=ss.robot_ip,
+                       extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss)})
+
+
+def _after_run(ss):
+    def done(status):
+        if status.state == "done" and ss.get("run_name", "").startswith("Erase"):
+            _check(ss)
+    return done
+
+
+# ---------- page ----------
+def _sidebar(st):
+    ss = st.session_state
+    with st.sidebar:
+        st.subheader("Eraser")
+        st.number_input("Wiped width (mm)", 10.0, 80.0, step=1.0, key="eraser_mm",
+                        help="Width of the trace the eraser really cleans (less than the pad). "
+                             "Grid cells are sized so their diagonal is a bit below this.")
+        c1, c2 = st.columns(2)
+        c1.number_input("Force (N)", 1.0, 25.0, step=0.5, key="erase_force",
+                        help="Push into the board while wiping (impedance control). Safety stops at 25 N.")
+        c2.number_input("Speed (mm/s)", 10.0, 200.0, step=5.0, key="erase_speed")
+        st.number_input("Rounds at most", 1, 10, step=1, key="max_rounds",
+                        help="How often Erase the rest is offered before giving up.")
+        st.subheader("Detection")
+        st.number_input("Board raster (px/mm)", 0.5, 5.0, step=0.5, key="px_per_mm",
+                        help="Resolution of the rectified board image.")
+        c1, c2, c3 = st.columns(3)
+        c1.selectbox("Ink", list(services.DETECTORS), key="detector_name", help="Ink detector (Wu).")
+        c2.selectbox("Grid", list(services.COMPRESSORS), key="compressor_name", help="Grid compression (Wu).")
+        c3.selectbox("Planner", list(services.PLANNERS), key="planner_name", help="Eraser path (Kai).")
+        st.toggle("Live camera", key="live_cam")
+
+
+def _camera_card(st, board):
+    ss = st.session_state
+
+    @st.fragment(run_every=1.0 if ss.get("live_cam", True) else None)
+    def live():
+        try:
+            frame = services.frame(ss.camera_source, board)
+        except services.NotAvailable as exc:
+            st.warning(str(exc))
+            return
+        if frame is None:
+            st.caption("No image.")
+            return
+        markers = detect_markers(frame.image)
+        st.image(annotate(frame.image, markers), width="stretch",
+                 caption=f"{services.CAMERAS.get(ss.camera_source, ss.camera_source)} · "
+                         f"{len(markers)}/4 board markers")
+    live()
+
+
+def page(st):
+    ss = st.session_state
+    board = state.board(ss)
+    _sidebar(st)
+    state.message(st)
+
+    before, after, path = ss.get("erase_before"), ss.get("erase_after"), ss.get("erase_path")
+    shown = after or before                    # the newest look at the board
+
+    left, right = st.columns(2, gap="medium")
+    with left, st.container(border=True):
+        st.markdown("**Camera**")
+        _camera_card(st, board)
+    with right, st.container(border=True):
+        st.markdown("**Board, rectified**")
+        if shown is None:
+            st.caption("Click Look at the board to rectify the current camera image onto the board.")
+        else:
+            found = shown.view.markers_found
+            st.image(shown.view.image, width="stretch",
+                     caption=f"Markers {', '.join(map(str, found)) or 'given'} · "
+                             f"{shown.view.px_per_mm:g} px/mm · taken {_age(shown.frame.stamp)}")
+
+    # ---------- steps ----------
+    with st.container(border=True):
+        c1, c2, c3, c4 = st.columns(4, vertical_alignment="bottom")
+        c1.button("1 · Look at the board", on_click=_look_and_plan, args=(ss,), type="primary",
+                  width="stretch", help="Take a camera image, find the ink, plan the eraser path.")
+        c2.button("2 · Plan again", on_click=_plan, args=(ss,), disabled=before is None, width="stretch",
+                  help="New path from the same image, e.g. after changing the eraser width.")
+        c3.button("4 · Check", on_click=_check, args=(ss,), disabled=before is None, width="stretch",
+                  help="Look again and compare with the image before erasing.")
+        rounds_left = ss.get("erase_round", 1) < ss.max_rounds
+        c4.button("Erase the rest", on_click=_erase_rest, args=(ss,), width="stretch",
+                  disabled=after is None or not ss.get("erase_rest") or not rounds_left,
+                  help="Plan a new path over the ink that is still there.")
+        has_path = bool(path and path.strokes)
+        e1, e2, e3 = st.columns([1, 1, 1.3], vertical_alignment="bottom")
+        e1.button("3 · Simulate (MuJoCo)", on_click=widgets.start_job, disabled=not has_path,
+                  width="stretch", args=(ss, path, _erase_settings(ss, "sim"), "Erase (simulation)"))
+        e2.button("3 · Preview run (UI demo)", on_click=widgets.start_job, disabled=not has_path,
+                  width="stretch", args=(ss, path, _erase_settings(ss, "fake"), "Erase (UI demo)"),
+                  help="Wipes the simulated board in the UI demo, then checks automatically.")
+        with e3:
+            st.checkbox("Area clear, hand on the external stop", key="safe_erase")
+            st.button("3 · Erase on the robot", type="primary", on_click=widgets.start_job,
+                      disabled=not has_path or not ss.get("safe_erase"), width="stretch",
+                      args=(ss, path, _erase_settings(ss, "real"), "Erase (robot)"))
+    widgets.run_panel(st, on_finish=_after_run(ss))
+
+    # ---------- board ----------
+    st.pills("Layers", LAYERS, key="erase_layers", selection_mode="multi", label_visibility="collapsed")
+    st.caption("What to erase: all ink found. Choosing single drawings on the board comes later.")
+    _board_card(st, board, shown, path)
+    _metrics(st, before, after, path)
+    with st.expander("Log"):
+        st.code("\n".join(ss.log[:200]) or "Nothing yet.", language=None)
+
+
+def _board_card(st, board, shown, path):
+    ss = st.session_state
+    running = (widgets.current_status(ss) or widgets._Idle).running
+
+    @st.fragment(run_every=0.4 if running else None)
+    def live():
+        on = set(ss.get("erase_layers") or [])
+        layers = {}
+        if shown is not None:
+            if "Photo" in on:
+                layers["photo"] = {"uri": render.image_to_png_data_uri(shown.view.image, max_px=1400),
+                                   "key": f"photo{shown.frame.stamp}", "opacity": 0.55 if "Ink" in on else 1.0}
+            if "Ink" in on and shown.view.mask is not None:
+                layers["ink"] = {"uri": render.mask_to_png_data_uri(shown.view.mask, PENS[ss.pen]),
+                                 "key": f"ink{shown.frame.stamp}"}
+            if "Cells" in on:
+                layers["cells"] = render.grid_rects(shown.grid)
+        if path is not None and "Path" in on:
+            layers["erase"] = {"width": float(ss.eraser_mm),
+                               "paths": [[[round(x, 1), round(y, 1)] for x, y in s.points] for s in path.strokes]}
+        tool = widgets.tool_layer(ss)
+        if tool:
+            layers["tool"] = tool
+        widgets.board_view(board, key="erase_board", view="erase", layers=layers)
+    live()
+
+
+def _metrics(st, before, after, path):
+    ss = st.session_state
+    cols = st.columns(5)
+    cols[0].metric("Ink on the board", f"{before.ink_fraction:.1%}" if before else "–")
+    cols[1].metric("Cells to wipe", before.cells if before else "–",
+                   help=f"Cell edge {before.grid.cell_mm:.1f} mm" if before else None)
+    cols[2].metric("Eraser path", f"{path.length / 1000:.2f} m" if path else "–")
+    est = (path.length / ss.erase_speed + len(path.strokes) * 2) if path and path.strokes else None
+    cols[3].metric("Estimate", f"{int(est // 60)}:{int(round(est % 60)):02d} min" if est else "–")
+    rest = ss.get("erase_rest")
+    cols[4].metric("Left after check", f"{rest:.0%}" if after is not None and rest is not None else "–",
+                   help=f"Round {ss.get('erase_round', 1)} of at most {ss.max_rounds}")
+
+
+def _age(stamp: float) -> str:
+    import time
+    s = max(0, int(time.time() - stamp))
+    return f"{s} s ago" if s < 120 else time.strftime("%H:%M:%S", time.localtime(stamp))

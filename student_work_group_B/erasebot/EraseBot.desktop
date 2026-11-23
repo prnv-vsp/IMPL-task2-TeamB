@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=EraseBot Studio
+Comment=Draw and erase on the whiteboard with the Franka FR3
+Exec=sh -c "exec \"\\$(dirname \"\\$1\")/start_erasebot.sh\"" sh %k
+Icon=applications-graphics
+Terminal=true
+Categories=Development;

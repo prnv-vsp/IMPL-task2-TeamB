@@ -1,0 +1,141 @@
+"""Which implementation stands behind each contract. The one place to plug in the team's real parts.
+
+Today everything is a fake (erasebot.fakes). When a part is ready, add its factory to the table below,
+e.g. DETECTORS["wu"] = lambda: WuInkDetector(), and pick it in the UI. The UI never imports a part directly.
+
+Objects live for the whole Streamlit server process (module globals survive reruns), so one camera and one
+runner are shared by all browser tabs: there is only one robot.
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+from .board import BoardGeometry
+from .contracts import Camera, CameraFrame, ErasePlanner, GridCompressor, InkDetector, Runner
+
+_lock = threading.RLock()
+_world = None
+_world_key = None
+_cameras: dict[str, Camera] = {}
+_runners: dict[str, Runner] = {}
+_last_frame: dict[str, tuple[float, CameraFrame | None]] = {}
+
+
+class NotAvailable(RuntimeError):
+    """A part that is not integrated yet (or its hardware/library is missing)."""
+
+
+# ---------------------------------------------------------------- the fake board (demo without hardware)
+def world(board: BoardGeometry):
+    """The simulated whiteboard behind the fake camera and fake runner. Recreated when the board size changes."""
+    global _world, _world_key
+    from .fakes import FakeBoardWorld
+    key = (board.width_mm, board.height_mm, board.marker_size_mm)
+    with _lock:
+        if _world is None or _world_key != key:
+            _world, _world_key = FakeBoardWorld(board), key
+            _world.scribble()
+            _cameras.pop("fake", None)
+            _runners.pop("fake", None)
+        return _world
+
+
+# ---------------------------------------------------------------- camera
+def _realsense():
+    try:
+        from .vision.realsense import RealSenseCamera      # noqa: F401  (added with the real camera)
+    except ImportError as exc:
+        raise NotAvailable(f"RealSense camera not integrated yet ({exc}).") from exc
+    return RealSenseCamera()
+
+
+CAMERAS = {"fake": "Simulated camera", "realsense": "Intel RealSense D435"}
+
+
+def camera(source: str, board: BoardGeometry) -> Camera:
+    with _lock:
+        if source == "fake":
+            from .fakes import FakeCamera
+            w = world(board)
+            if "fake" not in _cameras:
+                _cameras["fake"] = FakeCamera(w)
+            return _cameras["fake"]
+        if source == "realsense":
+            if "realsense" not in _cameras:
+                _cameras["realsense"] = _realsense()
+            return _cameras["realsense"]
+    raise NotAvailable(f"Unknown camera {source!r}.")
+
+
+def frame(source: str, board: BoardGeometry, max_age_s: float = 0.15) -> CameraFrame | None:
+    """The newest camera frame; several views in one page share it instead of reading the camera again."""
+    now = time.time()
+    with _lock:
+        stamp, f = _last_frame.get(source, (0.0, None))
+        if f is not None and now - stamp < max_age_s:
+            return f
+        f = camera(source, board).read()
+        _last_frame[source] = (now, f)
+        return f
+
+
+# ---------------------------------------------------------------- ink detection, grid, planner
+def _fake_detector():
+    from .fakes import FakeInkDetector
+    return FakeInkDetector()
+
+
+def _fake_compressor():
+    from .fakes import FakeGridCompressor
+    return FakeGridCompressor()
+
+
+def _fake_planner():
+    from .fakes import FakePlanner
+    return FakePlanner()
+
+
+DETECTORS = {"fake": _fake_detector}          # Wu: add "wu" here
+COMPRESSORS = {"fake": _fake_compressor}      # Wu: add "wu" here
+PLANNERS = {"fake": _fake_planner}            # Kai: add "kai" here
+
+
+def detector(name: str = "fake") -> InkDetector:
+    return DETECTORS[name]()
+
+
+def compressor(name: str = "fake") -> GridCompressor:
+    return COMPRESSORS[name]()
+
+
+def planner(name: str = "fake") -> ErasePlanner:
+    return PLANNERS[name]()
+
+
+# ---------------------------------------------------------------- robot
+BACKENDS = {"fake": "UI demo (no physics)", "sim": "MuJoCo simulation", "real": "Real FR3"}
+
+
+def runner(backend: str, board: BoardGeometry) -> Runner:
+    with _lock:
+        if backend == "fake":
+            from .fakes import FakeRunner
+            w = world(board)
+            if "fake" not in _runners:
+                _runners["fake"] = FakeRunner(w)
+            return _runners["fake"]
+        if backend == "sim":
+            raise NotAvailable("MuJoCo backend comes with Pranav's impedance control (merge to main pending).")
+        if backend == "real":
+            raise NotAvailable("Real FR3 backend comes with Pranav's pylibfranka control (merge to main pending).")
+    raise NotAvailable(f"Unknown backend {backend!r}.")
+
+
+def busy() -> str | None:
+    """Name of the backend that is running a job right now, or None."""
+    with _lock:
+        for name, r in _runners.items():
+            if r.status().running:
+                return name
+    return None
