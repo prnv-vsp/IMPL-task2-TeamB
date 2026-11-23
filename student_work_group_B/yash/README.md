@@ -183,9 +183,10 @@ using the D435 depth for each marker's distance, would improve this.
 
 After the board calibration, with the pen in the gripper along the TCP z axis (pen case A).
 The pen touches 5 points (board centre + 4 points 25 % in from the markers): it goes 30 mm
-above each along the board normal, moves down slowly (5 mm/s) and watches the force along
-the normal. Contact = first point above `--contact-force` (1 N); it stops above
-`--stop-force` (3 N) or 15 mm past the camera plane. On the real robot the FR3's own
+above each along the board normal, moves down slowly (2 mm/s) and watches the force along
+the normal. Contact = first point above `--contact-force` (1 N), confirmed by the median
+of the next 10 samples (a lone noise spike in the air is ignored, a bounce after the contact
+doesn't move the point); it stops above `--stop-force` (3 N) or 15 mm past the camera plane. On the real robot the FR3's own
 collision reflex (`--reflex-force`, 10 N) is a second stopper. All three are tunable.
 
 Output (`tcp_calibration.yaml`): the plane through the 5 contacts (for the nominal pen tip,
@@ -200,8 +201,40 @@ python3 tcp_calibration.py --sim --yes --pen-length 0.150 --board board_calibrat
 python3 tcp_calibration.py --ip 172.16.0.2 --pen-length 0.150 --board board_calibration.yaml
 ```
 
-In simulation: touched plane within 0.02 deg of the true board (camera plane 0.79 deg),
-contacts within 0.11 mm of the fitted plane, all 0.5 mm deep (= 1 N / the 2 N/mm sim spring).
+ROS sim (spring model, at the old 5 mm/s): touched plane within 0.02 deg of the true board
+(camera plane 0.79 deg), contacts within 0.11 mm of the fitted plane, all 0.5 mm deep
+(= 1 N / the 2 N/mm sim spring).
+
+### Tested on MuJoCo (real contact physics), through the pylibfranka code path
+
+`tests/mujoco_fake/pylibfranka.py` adds the FR3's joint-position and Cartesian-velocity
+modes (its internal controllers, emulated in torque) to Pranav's fake pylibfranka
+(`impedance_sim`, branch `pranav-impedance-control-test`, checked out next to this repo).
+The MuJoCo tool is the duster, so the touch-off is of the pad (truly 31 mm below the TCP,
+given as 36 mm on purpose):
+
+```bash
+PYTHONPATH=$PWD/tests/mujoco_fake:$PYTHONPATH python3 tcp_calibration.py --ip fake \
+    --pen-length 0.036 --board board_calibration.yaml          # FAKE_FRANKA_VIEW=1 for the viewer
+```
+
+| | 5 mm/s (old default) | **2 mm/s (default)** |
+|---|---|---|
+| Peak force at the 5 points | 4.4 / 5.5 / 5.8 / 5.0 / **8.7 N** | 3.1 - 3.7 N |
+| Touched plane vs the true (flat) board | 0.05 deg | 0.05 deg |
+| Contacts off the fitted plane (RMS) | 0.03 mm | 0.06 mm |
+
+**Why not 5 mm/s:** on a hard board the arm stops right at contact, but the impact alone
+went up to 8.7 N, close to the 10 N reflex, with the stop set at 3 N. At 2 mm/s the impact
+stays just above the 3 N stop, with the same accuracy. Slower is gentler (`--speed`).
+
+MuJoCo also showed that the contact force **bounces** (spike on impact, single samples at
+0 N, then settles around 2 N once the arm stops). The first version judged "contact" by the
+last force sample and reported "no contact" after a real touch; now a descent counts as a
+contact when it stopped on force, and the contact point needs the 10-sample confirmation.
+Our URDF and MuJoCo's FR3 put the hand TCP at the same place (0.00 mm). Not covered: MuJoCo's
+force is exact (the FR3's estimate is noisy, with an offset), and the real pen holder has
+a spring, so its contact is softer than the MuJoCo pad's.
 
 ## Known limits
 

@@ -6,7 +6,7 @@ the gripper along the TCP z axis (pen case A) with a NOMINAL length --pen-length
 
 For 5 points on the board (the centre + 4 points 25 % in from the marker corners):
   1. go above the point with the pen along the board normal (travel 80 mm, approach 30 mm),
-  2. move down along the normal at --speed (default 5 mm/s), logging the travel s and the
+  2. move down along the normal at --speed (default 2 mm/s), logging the travel s and the
      force along the normal F (minus its in-air value, taken over the first 5 mm),
   3. STOP as soon as F > --stop-force (default 3 N), or 15 mm past the camera plane
      (= no contact: the script stops with an error),
@@ -53,6 +53,7 @@ OVERTRAVEL = 0.015     # m past the camera plane before giving up
 INSET = 0.25           # touch points: this fraction of the way from each corner to the centre
 BASELINE_S = 0.005     # m, force samples in the first 5 mm of travel give the in-air value
 STEP = 0.001           # m, IK waypoint spacing along the descent (simulation)
+CONFIRM = 10           # samples after a contact candidate whose median must also be above the contact force
 
 # simulation force model (stand-in for the pen holder's spring + the FR3's force estimate)
 SIM_K = 2000.0         # N/m
@@ -92,19 +93,19 @@ def in_air_force(s, F):
     return float(np.median(F[m])) if np.any(m) else float(F[0])
 
 
-def find_contact(s, F, f_contact):
-    """Travel s where the force (in-air value removed) first exceeds f_contact in its final
-    continuous rise; interpolated between the last sample below and the first above.
-    Returns (s_contact, index) or None if the force never rose above f_contact."""
-    above = F > f_contact
-    if not above[-1]:
-        return None
-    below = np.nonzero(~above)[0]
-    if len(below) == 0:
-        return s[0], 0                      # already pressing when the descent started
-    i = below[-1] + 1                       # first sample of the final rise
-    s0, s1, f0, f1 = s[i - 1], s[i], F[i - 1], F[i]
-    return (s0 + (f_contact - f0) / (f1 - f0) * (s1 - s0) if f1 != f0 else s1), i
+def find_contact(s, F, f_contact, confirm=CONFIRM):
+    """Travel s of the first sample where the force (in-air value removed) goes above
+    f_contact AND stays there: the median of it and the next `confirm` samples is above
+    f_contact too. A lone noise spike in the air fails that; a bounce after the contact
+    (force dropping to 0 for a sample) does not move the contact point.
+    Interpolated between that sample and the one before. Returns (s_contact, index) or None."""
+    for i in np.nonzero(F > f_contact)[0]:
+        if np.median(F[i:i + confirm + 1]) > f_contact:
+            if i == 0:
+                return s[0], 0                  # already pressing when the descent started
+            s0, s1, f0, f1 = s[i - 1], s[i], F[i - 1], F[i]
+            return (s0 + (f_contact - f0) / (f1 - f0) * (s1 - s0) if f1 != f0 else s1), int(i)
+    return None
 
 
 class Model:
@@ -408,7 +409,7 @@ def main():
     ap.add_argument('--stop-force', type=float, default=3.0, help='stop the descent above this force [N]')
     ap.add_argument('--reflex-force', type=float, default=10.0,
                     help="real robot: libfranka's collision reflex (second stopper) [N]")
-    ap.add_argument('--speed', type=float, default=0.005, help='descent speed [m/s]')
+    ap.add_argument('--speed', type=float, default=0.002, help='descent speed [m/s]; slower = smaller impact force')
     ap.add_argument('--joint-speed', type=float, default=0.15, help='fastest joint for the moves between points [rad/s]')
     ap.add_argument('--camera-side', type=int, choices=(1, -1), default=1)
     ap.add_argument('--out', default=os.path.join(cal.PROJECT, 'tcp_calibration.yaml'))
@@ -458,17 +459,18 @@ def main():
             base = in_air_force(s, F)
             hit = find_contact(s, F - base, args.contact_force)
             arm.move_joints(q_app, args.joint_speed / 3)         # back up first, then judge
-            if hit is None or F[-1] - base <= args.stop_force:
+            if hit is None or np.max(F - base) <= args.stop_force:     # did not stop on force
                 arm.move_joints(q_up, args.joint_speed / 3)
                 sys.exit(f'{name}: no contact within {OVERTRAVEL*1e3:.0f} mm past the camera plane. '
                          'Is the pen in the gripper, the board where the camera said, --pen-length right?')
             s0, i = hit
             c = tip0 - n * s0
             contacts.append(c)
-            log.append((name, c, s0, base, s[-1], F[-1] - base))
+            f_peak = float(np.max(F - base))
+            log.append((name, c, s0, base, s[-1], f_peak))
             arm.publish(make_markers(targets, contacts))
             print(f'  {name:9s} contact at {np.round(c, 4).tolist()}  ({(n @ c + d)*1e3:+.2f} mm from the camera plane; '
-                  f'stopped {(s[-1]-s0)*1e3:.1f} mm later at {F[-1]-base:.1f} N; in-air force {base:.2f} N)')
+                  f'arm went {(s.max()-s0)*1e3:.1f} mm further, peak {f_peak:.1f} N; in-air force {base:.2f} N)')
             arm.move_joints(q_up, args.joint_speed / 3)
 
         C = np.array(contacts)
@@ -517,7 +519,7 @@ def main():
                                  'vector': e['vector'].tolist(), 'direction': e['direction'].tolist()} for e in edges],
                       'normal': nt.tolist()},
             'contacts': [{'point': name, 'position': c.tolist(), 'from_camera_plane_mm': float((n @ c + d) * 1e3),
-                          'in_air_force_N': base, 'stop_force_N': float(fs)}
+                          'in_air_force_N': base, 'peak_force_N': float(fs)}
                          for name, c, s0, base, s_end, fs in log],
             'residuals_mm': (res * 1e3).tolist(),
             'angle_to_camera_plane_deg': float(tilt),
