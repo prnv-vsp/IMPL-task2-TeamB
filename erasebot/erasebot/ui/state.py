@@ -10,7 +10,7 @@ from ..drawing.strokes import DEFAULT_PEN
 
 DEFAULTS = {
     # board (Board mode)
-    "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0,
+    "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0, "auto_size": True, "size_meas": None,
     "calib_T": None, "calib_source": None, "calib_warnings": [],
     # drawing (Drawing mode)
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
@@ -29,12 +29,12 @@ DEFAULTS = {
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
     "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 20.0,
     # robot (Robot mode)
-    "sim_backend": "sim", "sim_speed": 2.0, "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "fake",
+    "sim_backend": "sim", "sim_speed": 2.0, "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,
 }
 
 # Widget keys whose values must survive a mode switch (Streamlit drops a widget's value when it is not drawn).
-KEEP = ("board_w", "board_h", "margin", "marker_mm", "spacing", "optimize", "pen", "keep_colors", "view",
+KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "spacing", "optimize", "pen", "keep_colors", "view",
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",

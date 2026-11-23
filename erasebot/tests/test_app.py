@@ -28,6 +28,7 @@ class AppTests(unittest.TestCase):
 
     def new(self):
         at = AppTest.from_file(APP, default_timeout=30)
+        at.session_state["camera_source"] = "fake"      # tests never use the real D435
         at.run()
         self.assertFalse(at.exception, at.exception)
         return at

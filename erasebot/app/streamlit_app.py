@@ -51,6 +51,8 @@ def sample(_drawing, key: str, x: float, y: float, w: float, spacing: float, opt
 
 ss = st.session_state
 state.init(ss)
+board_page.load_saved_calibration(ss)    # config/board_calibration.yaml, if the board was calibrated before
+board_page.apply_measured(ss)            # the board size measured with the camera holds in every mode
 
 MODES = ["Drawing", "Erase", "Board", "Station", "Robot"]
 if ss.get("mode") not in MODES:          # clicking the selected mode again deselects it: stay where we were

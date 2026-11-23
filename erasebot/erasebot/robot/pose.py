@@ -70,6 +70,7 @@ class PoseMonitor:
         self._stop = threading.Event()
         self._thread = None
         self.pose: Pose | None = None
+        self.raw = None                    # last pylibfranka RobotState (for the board calibration)
         self.error: str | None = None
         self.ip: str | None = None
 
@@ -100,9 +101,10 @@ class PoseMonitor:
                         width = gripper.read_once().width
                     except Exception:
                         gripper = None
-                pose = to_pose(robot.read_once(), width)
+                raw = robot.read_once()
+                pose = to_pose(raw, width)
                 with self._lock:
-                    self.pose = pose
+                    self.pose, self.raw = pose, raw
                 time.sleep(1.0 / hz)
         except Exception as exc:
             with self._lock:

@@ -8,6 +8,7 @@ Only one program can open the camera at a time (close realsense-viewer or a ROS 
 """
 from __future__ import annotations
 
+import atexit
 import threading
 import time
 
@@ -40,6 +41,7 @@ class RealSenseCamera:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="realsense", daemon=True)
         self._thread.start()
+        atexit.register(self.close)          # librealsense crashes if Python exits while it still streams
 
     def _loop(self):
         while not self._stop.is_set():
@@ -64,6 +66,8 @@ class RealSenseCamera:
             return self._frame
 
     def close(self) -> None:
+        if self._stop.is_set():
+            return
         self._stop.set()
         self._thread.join(timeout=3)
         try:

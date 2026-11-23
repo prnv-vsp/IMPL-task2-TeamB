@@ -54,7 +54,9 @@ def _realsense():
         raise NotAvailable(f"{exc} Close realsense-viewer or other camera programs.") from exc
 
 
-CAMERAS = {"fake": "Simulated camera", "realsense": "Intel RealSense D435"}
+CAMERAS = {"auto": "Auto: D435, else simulated", "realsense": "Intel RealSense D435", "fake": "Simulated camera"}
+_AUTO_RETRY_S = 5.0            # auto: how often to try the D435 again while on the simulated camera
+_auto_failed_at = 0.0
 
 
 def camera(source: str, board: BoardGeometry) -> Camera:
@@ -73,7 +75,19 @@ def camera(source: str, board: BoardGeometry) -> Camera:
 
 
 def frame(source: str, board: BoardGeometry, max_age_s: float = 0.15) -> CameraFrame | None:
-    """The newest camera frame; several views in one page share it instead of reading the camera again."""
+    """The newest camera frame; several views in one page share it instead of reading the camera again.
+
+    source "auto": the D435 if it works, else the simulated camera (frame.source says which). While on the
+    simulated camera the D435 is tried again every few seconds, so plugging it in switches over by itself.
+    """
+    global _auto_failed_at
+    if source == "auto":
+        if time.time() - _auto_failed_at > _AUTO_RETRY_S:
+            try:
+                return frame("realsense", board, max_age_s)
+            except NotAvailable:
+                _auto_failed_at = time.time()
+        return frame("fake", board, max_age_s)
     now = time.time()
     with _lock:
         stamp, f = _last_frame.get(source, (0.0, None))

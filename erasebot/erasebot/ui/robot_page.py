@@ -50,7 +50,8 @@ def page(st):
                          format_func=lambda v: "as fast as possible" if v == 0 else f"{v:g}× real time",
                          help="MuJoCo only. 1× shows the real cycle time.")
         st.subheader("Camera")
-        st.selectbox("Camera", list(services.CAMERAS), key="camera_source", format_func=services.CAMERAS.get)
+        st.selectbox("Camera", list(services.CAMERAS), key="camera_source", format_func=services.CAMERAS.get,
+                     help="Auto uses the D435 when it is plugged in and free, else the simulated camera.")
         st.slider("Live view (frames per second)", 1, 15, key="cam_fps",
                   help="How often the live camera views refresh. The camera itself runs at 30 fps; "
                        "more than ~10 makes the page busy.")

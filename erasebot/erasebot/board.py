@@ -66,6 +66,18 @@ class BoardGeometry:
         m = self.margin_mm
         return m <= x_mm <= self.width_mm - m and m <= y_mm <= self.height_mm - m
 
+    def plane_equations(self) -> tuple[str, str] | None:
+        """The board plane in the robot base frame (metres), as in the calibration YAML: (n.p + d = 0, z = ax+by+c)."""
+        if self.T_base_drawing is None:
+            return None
+        n = self.T_base_drawing[:3, 2]
+        d = -float(n @ self.T_base_drawing[:3, 3])
+        first = f"{n[0]:+.4f}·x {n[1]:+.4f}·y {n[2]:+.4f}·z {d:+.4f} = 0"
+        if abs(n[2]) < 1e-6:
+            return first, "board is vertical: no z = f(x, y) form"
+        a, b, c = -n[0] / n[2], -n[1] / n[2], -d / n[2]
+        return first, f"z = {a:+.5f}·x {b:+.5f}·y {c:+.4f}"
+
     @property
     def calibrated(self) -> bool:
         return self.T_base_drawing is not None
@@ -77,7 +89,9 @@ class BoardGeometry:
         import yaml
         text = path_or_text
         source = "calibration"
-        if isinstance(path_or_text, (str, Path)) and Path(str(path_or_text)).exists():
+        is_path = isinstance(path_or_text, Path) or (isinstance(path_or_text, str) and "\n" not in path_or_text
+                                                     and len(path_or_text) < 4096 and Path(path_or_text).is_file())
+        if is_path:
             source = str(path_or_text)
             text = Path(path_or_text).read_text()
         d = yaml.safe_load(text)

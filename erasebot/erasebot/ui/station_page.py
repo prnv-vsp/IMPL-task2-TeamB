@@ -269,5 +269,5 @@ def _tool_markers(st):
             return
         found = detect_markers(frame.image, ids_wanted=tuple(ids))
         st.image(render.image_to_jpeg_bytes(annotate(frame.image, found)), width="stretch")
-        st.caption(" · ".join(f"{'✅' if i in found else '—'} {name} ({i})" for i, name in ids.items()))
+        st.caption(f"{frame.source} · " + " · ".join(f"{'✅' if i in found else '—'} {name} ({i})" for i, name in ids.items()))
     live()

@@ -27,9 +27,50 @@ def detect_markers(image_rgb: np.ndarray, ids_wanted=MARKER_IDS) -> dict[int, np
     corners, ids, _ = _detector().detectMarkers(gray)
     found: dict[int, np.ndarray] = {}
     for c, i in zip(corners, [] if ids is None else ids.ravel()):
-        if (ids_wanted is None or int(i) in ids_wanted) and int(i) not in found:
-            found[int(i)] = np.asarray(c, float).reshape(4, 2)
+        if ids_wanted is not None and int(i) not in ids_wanted:
+            continue
+        c = np.asarray(c, float).reshape(4, 2)
+        # The same id twice (e.g. another group's smaller markers on the board): keep the bigger one.
+        if int(i) not in found or _side(c) > _side(found[int(i)]):
+            found[int(i)] = c
     return found
+
+
+def _side(corners) -> float:
+    return float(np.linalg.norm(np.diff(np.vstack([corners, corners[:1]]), axis=0), axis=1).mean())
+
+
+def layout_problem(markers: dict[int, np.ndarray]) -> str | None:
+    """With all 4 board markers in view: None if they sit as agreed, else what looks wrong.
+
+    Agreed layout (Yash's marker sheet, Pranav's board frame), seen from above:  3 2 / 0 1. Going 0 -> 1 -> 2 -> 3
+    must walk around the board (no crossing), counter-clockwise seen from above (= clockwise in the image, y down).
+    """
+    if not all(i in markers for i in MARKER_IDS):
+        return None
+    c = {i: markers[i].mean(axis=0) for i in MARKER_IDS}
+
+    def area(order):          # signed area in image coordinates (x right, y down)
+        p = np.array([c[i] for i in order])
+        return 0.5 * float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1]))
+
+    def simple(order):        # the quad does not cross itself
+        p = [c[i] for i in order]
+
+        def cross(a, b, q, r):
+            d = lambda u, v, w: np.sign((v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0]))
+            return d(a, b, q) != d(a, b, r) and d(q, r, a) != d(q, r, b)
+        return not cross(p[0], p[1], p[2], p[3]) and not cross(p[1], p[2], p[3], p[0])
+
+    if simple((0, 1, 2, 3)):
+        return None if area((0, 1, 2, 3)) < 0 else ("The markers are mirrored: 1 and 3 are swapped "
+                                                     "(seen from above it must be 3 2 / 0 1).")
+    for a, b in ((2, 3), (1, 2), (0, 1), (0, 3), (1, 3), (0, 2)):
+        order = [b if i == a else a if i == b else i for i in (0, 1, 2, 3)]
+        if simple(order) and area(order) < 0:
+            return (f"Markers {a} and {b} are swapped: marker 2 must be diagonal to marker 0 "
+                    "(seen from above: 3 2 / 0 1). Swap the two printed markers on the board.")
+    return "The markers are not in the agreed layout (seen from above: 3 2 / 0 1)."
 
 
 def homography(markers: dict[int, np.ndarray], board: BoardGeometry) -> np.ndarray | None:

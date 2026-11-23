@@ -10,7 +10,7 @@ from .. import pipeline, services
 from ..contracts import JobSettings
 from ..drawing.strokes import ERASER_COLOR, PENS
 from ..vision import render
-from ..vision.rectify import annotate, detect_markers
+from ..vision.rectify import annotate, detect_markers, layout_problem
 from . import state, widgets
 
 LAYERS = ["Photo", "Ink", "Cells", "Path"]
@@ -137,8 +137,11 @@ def _camera_card(st, board):
             return
         markers = detect_markers(frame.image)
         st.image(render.image_to_jpeg_bytes(annotate(frame.image, markers)), width="stretch",
-                 caption=f"{services.CAMERAS.get(ss.camera_source, ss.camera_source)} · "
+                 caption=f"{frame.source or services.CAMERAS.get(ss.camera_source)} · "
                          f"{len(markers)}/4 board markers")
+        problem = layout_problem(markers)
+        if problem:
+            st.error(problem)
     live()
 
 

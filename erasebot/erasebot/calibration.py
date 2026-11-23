@@ -1,0 +1,230 @@
+"""Board calibration with the wrist D435 and the 4 ArUco markers, in one shot. Port of Yash's calibration
+(origin/Yash: student_work_group_B/yash/calibration_sim.py / calibration_real.py) without ROS:
+
+    robot pose (pylibfranka) -> flange -> Franka Hand -> D435 mount -> colour optical frame   (fixed, from his URDF)
+    camera -> marker centre (solvePnP per marker, median over the frames)
+    4 centres in the base frame -> plane from the 4 triple planes -> drawing frame -> his YAML format
+
+The arm is guided by hand to a "master view" (all 4 markers fully in view) and held still; nothing moves.
+The YAML is the same file Pranav's control reads (T_base_drawing, marker_centres_base, plane, residuals).
+"""
+from __future__ import annotations
+
+import itertools
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .board import MARKER_IDS
+
+CONFIG = Path(__file__).resolve().parents[1] / "config" / "board_calibration.yaml"
+EDGE_MARGIN_PX = 15          # markers with a corner this close to the image edge are not trusted (Yash)
+STILL_RAD = 0.002            # max joint change while the frames are taken
+
+
+# ----------------------------------------------------------------------------- camera on the hand
+def _rpy(roll, pitch, yaw):
+    cr, sr, cp, sp, cy, sy = np.cos(roll), np.sin(roll), np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw)
+    Rz = np.array([[cy, -sy, 0], [sy, cy, 0], [0, 0, 1]])
+    Ry = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]])
+    Rx = np.array([[1, 0, 0], [0, cr, -sr], [0, sr, cr]])
+    return Rz @ Ry @ Rx                                       # URDF convention
+
+
+def _T(xyz=(0, 0, 0), rpy=(0, 0, 0)):
+    T = np.eye(4)
+    T[:3, :3] = _rpy(*rpy)
+    T[:3, 3] = xyz
+    return T
+
+
+def T_flange_hand() -> np.ndarray:
+    """fr3_link8 (flange) -> fr3_hand: turned -45 deg about z (Franka's URDF)."""
+    return _T(rpy=(0, 0, -np.pi / 4))
+
+
+def T_hand_camera(side: int = 1) -> np.ndarray:
+    """fr3_hand -> camera_color_optical_frame (z = viewing direction, x right, y down in the image).
+
+    Yash's URDF: the D435 bottom screw frame at hand (+-0.0375, 0, 0.0419), rpy (0, -pi/2, pi or 0).
+    Intel's _d435.urdf.xacro, nominal extrinsics: bottom screw -> camera_link (0.0106, 0.0175, 0.0125)
+    (x = mount_from_center 0.0149 - glass_to_front 0.0001 - zero_depth_to_glass 0.0042),
+    camera_link -> colour frame (0, 0.015, 0), colour frame -> optical frame rpy (-pi/2, 0, -pi/2).
+    From CAD: expect a few mm until a hand-eye calibration replaces it.
+    """
+    screw = _T((0.0375 * side, 0, 0.0419), (0, -np.pi / 2, np.pi if side > 0 else 0.0))
+    return screw @ _T((0.0106, 0.0175 + 0.015, 0.0125)) @ _T(rpy=(-np.pi / 2, 0, -np.pi / 2))
+
+
+def _as_T(a) -> np.ndarray:
+    a = np.asarray(a, float).ravel()
+    T = a.reshape(4, 4, order="F")                            # libfranka: column-major
+    return T if np.allclose(T[3], [0, 0, 0, 1], atol=1e-6) else a.reshape(4, 4)
+
+
+def camera_pose(state, side: int = 1) -> np.ndarray:
+    """Base -> camera optical frame from a pylibfranka RobotState (independent of the EE set in Desk)."""
+    O_T_EE = _as_T(state.O_T_EE)
+    F_T_EE = _as_T(state.F_T_EE)                              # flange -> EE as configured (Desk + set_EE)
+    return O_T_EE @ np.linalg.inv(F_T_EE) @ T_flange_hand() @ T_hand_camera(side)
+
+
+# ----------------------------------------------------------------------------- markers
+def _detector():
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    return cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), params)
+
+
+def marker_centres_camera(image_rgb, K, dist, marker_size_m: float) -> dict[int, np.ndarray]:
+    """{id: centre in the camera frame (m)} for the board markers fully in view (duplicates: the bigger one)."""
+    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+    corners, ids, _ = _detector().detectMarkers(gray)
+    h, w = gray.shape
+    s = marker_size_m / 2
+    obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], float)
+    best: dict[int, tuple[float, np.ndarray]] = {}
+    for c, i in zip(corners, [] if ids is None else ids.ravel()):
+        uv = c.reshape(4, 2)
+        if int(i) not in MARKER_IDS:
+            continue
+        if np.any(uv < EDGE_MARGIN_PX) or np.any(uv[:, 0] > w - EDGE_MARGIN_PX) or np.any(uv[:, 1] > h - EDGE_MARGIN_PX):
+            continue
+        side = float(np.linalg.norm(np.diff(np.vstack([uv, uv[:1]]), axis=0), axis=1).mean())
+        ok, _, tvec = cv2.solvePnP(obj, uv.astype(float), np.asarray(K, float),
+                                   None if dist is None else np.asarray(dist, float), flags=cv2.SOLVEPNP_IPPE_SQUARE)
+        if ok and (int(i) not in best or side > best[int(i)][0]):
+            best[int(i)] = (side, tvec.ravel())
+    return {i: v for i, (_, v) in best.items()}
+
+
+# ----------------------------------------------------------------------------- plane and frame (Yash's maths)
+def fit_plane_triples(P: np.ndarray):
+    """Plane through 4 points from their 4 triple planes: normals (made to point up, +z) combined by least squares
+    (normalised mean), offset d by least squares over all points. Returns n, d, residuals, triples."""
+    triples = []
+    for t in itertools.combinations(range(len(P)), 3):
+        a, b, c = P[list(t)]
+        nt = np.cross(b - a, c - a)
+        nt /= np.linalg.norm(nt)
+        if nt[2] < 0:
+            nt = -nt
+        triples.append((t, nt, float(-nt @ a)))
+    s = np.sum([nt for _, nt, _ in triples], axis=0)
+    n = s / np.linalg.norm(s)
+    d = float(-np.mean(P @ n))
+    return n, d, P @ n + d, triples
+
+
+def drawing_frame(P: np.ndarray, n, d):
+    """Origin at marker 0 (projected on the plane), x towards marker 1, z = plane normal."""
+    proj = P - np.outer(P @ n + d, n)
+    x = proj[1] - proj[0]
+    x -= n * (x @ n)
+    x /= np.linalg.norm(x)
+    T = np.eye(4)
+    T[:3, :3] = np.c_[x, np.cross(n, x), n]
+    T[:3, 3] = proj[0]
+    return T, proj
+
+
+@dataclass
+class Calibration:
+    T_base_drawing: np.ndarray
+    centres_base: dict                  # id -> (3,) m
+    n: np.ndarray
+    d: float
+    residuals_mm: list
+    triples: list                       # (ids, normal, angle to the combined normal deg, 4th marker off it mm)
+    frames_used: dict                   # id -> frames it was seen in
+    q: list | None = None               # joints at the master view
+    warnings: list = field(default_factory=list)
+
+    @property
+    def size_mm(self) -> tuple[float, float]:
+        local = {i: (p - self.T_base_drawing[:3, 3]) @ self.T_base_drawing[:3, :3] for i, p in self.centres_base.items()}
+        w = (local[1][0] + local[2][0] - local[0][0] - local[3][0]) / 2
+        h = (local[3][1] + local[2][1] - local[0][1] - local[1][1]) / 2
+        return float(w * 1000), float(h * 1000)
+
+    def to_yaml_dict(self, method: str) -> dict:
+        n, d = self.n, self.d
+        a, b, c = -n[0] / n[2], -n[1] / n[2], -d / n[2]
+        out = {
+            "marker_centres_base": {int(i): [float(v) for v in p] for i, p in sorted(self.centres_base.items())},
+            "plane_normal_form": {"n": [float(v) for v in n], "d": float(d), "equation": "n . p + d = 0",
+                                  "method": method},
+            "plane": {"a": float(a), "b": float(b), "c": float(c), "equation": "z = a*x + b*y + c"},
+            "residuals_mm": [float(r) for r in self.residuals_mm],
+            "triple_planes": [{"markers": [int(MARKER_IDS[k]) for k in t], "n": [float(v) for v in nt],
+                               "angle_to_combined_deg": float(ang), "fourth_marker_off_mm": float(off)}
+                              for t, nt, ang, off in self.triples],
+            "T_base_drawing": [[float(v) for v in row] for row in self.T_base_drawing],
+            "method": method,
+            "stamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        if self.q is not None:
+            out["master_view_joints"] = [float(v) for v in self.q]
+        return out
+
+
+def calibrate(frames, T_base_camera: np.ndarray, marker_size_mm: float, q=None) -> Calibration:
+    """frames: CameraFrames (with K) taken from one still pose; T_base_camera: base -> camera optical frame."""
+    seen: dict[int, list] = {i: [] for i in MARKER_IDS}
+    usable = [f for f in frames if f is not None and f.K is not None]
+    if not usable:
+        raise ValueError("No camera frames with intrinsics (needs the D435).")
+    for f in usable:
+        for i, p in marker_centres_camera(f.image, f.K, f.dist, marker_size_mm / 1000).items():
+            seen[i].append(p)
+    missing = [i for i in MARKER_IDS if len(seen[i]) < max(1, len(usable) // 2)]
+    if missing:
+        raise ValueError(f"Markers {missing} not reliably in view (markers cut by the image edge are ignored). "
+                         "Guide the arm so the camera sees all 4 fully.")
+    R, t = T_base_camera[:3, :3], T_base_camera[:3, 3]
+    centres = {i: R @ np.median(seen[i], axis=0) + t for i in MARKER_IDS}
+    P = np.array([centres[i] for i in MARKER_IDS])
+    n, d, res, triples = fit_plane_triples(P)
+    T, proj = drawing_frame(P, n, d)
+    local = (proj - T[:3, 3]) @ T[:3, :3]
+    warnings = []
+    if local[3, 1] < 0:
+        warnings.append("Marker 3 is on the -y side: the markers are not 0, 1, 2, 3 counter-clockwise seen from above.")
+    if np.abs(res).max() > 0.003:
+        warnings.append(f"A marker is {np.abs(res).max() * 1000:.1f} mm off the fitted plane (board not flat, "
+                        "or a wrong marker size).")
+    tri = []
+    for tt, nt, dt in triples:
+        other = [k for k in range(4) if k not in tt][0]
+        tri.append((tt, nt, float(np.degrees(np.arccos(np.clip(nt @ n, -1, 1)))), float((P[other] @ nt + dt) * 1000)))
+    return Calibration(T, centres, n, d, [float(r * 1000) for r in res], tri,
+                       {i: len(seen[i]) for i in MARKER_IDS}, None if q is None else list(q), warnings)
+
+
+def save(cal: Calibration, method: str, path: Path = CONFIG) -> Path:
+    import yaml
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        yaml.safe_dump(cal.to_yaml_dict(method), f, sort_keys=False)
+    return Path(path)
+
+
+# ----------------------------------------------------------------------------- on the robot
+def run_on_robot(robot_state_reader, frame_reader, marker_size_mm: float, n_frames: int = 20) -> Calibration:
+    """Read the pose, take n_frames, read the pose again (must not have moved), calibrate.
+
+    robot_state_reader() -> pylibfranka RobotState; frame_reader() -> CameraFrame (D435).
+    """
+    s0 = robot_state_reader()
+    frames = []
+    for _ in range(n_frames):
+        frames.append(frame_reader())
+        time.sleep(0.05)
+    s1 = robot_state_reader()
+    q0, q1 = np.asarray(s0.q, float), np.asarray(s1.q, float)
+    if np.abs(q1 - q0).max() > STILL_RAD:
+        raise ValueError("The arm moved while the images were taken: hold it still and try again.")
+    return calibrate(frames, camera_pose(s1), marker_size_mm, q=q1.tolist())

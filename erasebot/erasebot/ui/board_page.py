@@ -1,10 +1,12 @@
 """Board mode: board size and calibration (camera with ArUco markers, or a calibration file), camera check."""
 from __future__ import annotations
 
+import time
+
 from .. import services
 from ..board import BoardGeometry
 from ..vision import render
-from ..vision.rectify import annotate, detect_markers, rectify
+from ..vision.rectify import annotate, detect_markers, layout_problem, rectify
 from . import state
 
 
@@ -31,8 +33,93 @@ def _forget_calibration(ss):
 
 
 def _calibrate_camera(ss):
-    ss.msg = ("info", "Camera calibration on the robot comes with Yash's pylibfranka port: it moves to the master "
-                      "view, finds the 4 markers and writes the calibration file. Load that file here.")
+    """Yash's one-shot calibration: robot pose + D435 images of the 4 markers -> board plane and frame."""
+    from .. import calibration
+    from ..robot.pose import MONITOR, connect
+    board = state.board(ss)
+
+    def read_frame():
+        f = services.frame(ss.camera_source, board, max_age_s=0.0)
+        if f is None or f.K is None:
+            raise ValueError("Needs the D435 (camera with intrinsics), not the simulated camera.")
+        return f
+
+    try:
+        if MONITOR.running and MONITOR.ip == ss.robot_ip and MONITOR.raw is not None:
+            def read_state():
+                time.sleep(0.15)                       # the monitor refreshes at 10 Hz
+                return MONITOR.raw
+        else:
+            robot, _ = connect(ss.robot_ip)
+            read_state = robot.read_once
+        cal = calibration.run_on_robot(read_state, read_frame, float(ss.marker_mm))
+        path = calibration.save(cal, f"camera (ArUco, D435), EraseBot UI, marker {ss.marker_mm:g} mm")
+        geometry = BoardGeometry.from_calibration(path, margin_mm=float(ss.margin), marker_size_mm=float(ss.marker_mm))
+    except Exception as exc:
+        ss.msg = ("error", f"Calibration failed: {exc}")
+        return
+    geometry.warnings = list(cal.warnings) + list(geometry.warnings)
+    state.set_board(ss, geometry)
+    ss.calib_report = {"triples": [(list(map(int, t)), ang, off) for t, _, ang, off in cal.triples],
+                       "residuals": cal.residuals_mm, "frames": cal.frames_used}
+    state.log(ss, f"Board calibrated with the camera: {geometry.width_mm:.1f} × {geometry.height_mm:.1f} mm")
+    ss.msg = ("success", f"Board calibrated: {geometry.width_mm:.1f} × {geometry.height_mm:.1f} mm, saved to "
+                         f"config/board_calibration.yaml.")
+
+
+def load_saved_calibration(ss):
+    """Once per session: take config/board_calibration.yaml if there is one."""
+    from .. import calibration
+    if ss.get("calib_checked"):
+        return
+    ss.calib_checked = True
+    if ss.get("calib_T") is None and calibration.CONFIG.exists():
+        try:
+            g = BoardGeometry.from_calibration(calibration.CONFIG, margin_mm=float(ss.margin),
+                                               marker_size_mm=float(ss.marker_mm))
+            g.source = "config/board_calibration.yaml"
+            state.set_board(ss, g)
+        except Exception as exc:
+            ss.msg = ("warning", f"config/board_calibration.yaml could not be read: {exc}")
+
+
+MEASURE_FRAMES = 20            # "Measure now": frames averaged (~1 s)
+LIVE_WINDOW = 15               # auto: median over the last live measurements
+APPLY_MM = 2.0                 # auto: follow the markers when the size changes by more than this
+SKEW_WARN_MM = 10.0
+
+
+def _store_size(ss, result, how):
+    ss.size_meas = {"w": round(result.width_mm, 1), "h": round(result.height_mm, 1), "edges": result.edges_mm,
+                    "skew": result.skew_mm, "frames": result.frames, "how": how, "stamp": time.strftime("%H:%M:%S")}
+
+
+def apply_measured(ss):
+    """Before the sidebar widgets exist: the board size follows the markers (auto, not calibrated)."""
+    m = ss.get("size_meas")
+    if not ss.get("auto_size") or ss.get("calib_T") is not None or not m:
+        return
+    if abs(ss.board_w - m["w"]) > 0.05 or abs(ss.board_h - m["h"]) > 0.05:
+        ss.board_w, ss.board_h = m["w"], m["h"]
+
+
+def _measure_now(ss):
+    from ..vision.board_size import measure
+    board = state.board(ss)
+    frames = []
+    try:
+        for _ in range(MEASURE_FRAMES):
+            frames.append(services.frame(ss.camera_source, board, max_age_s=0.0))
+            time.sleep(0.05)
+        result = measure(frames, float(ss.marker_mm))
+    except (services.NotAvailable, ValueError) as exc:
+        ss.msg = ("error", f"Could not measure the board: {exc}")
+        return
+    _store_size(ss, result, f"{result.frames} frames")
+    if ss.get("calib_T") is None:
+        ss.board_w, ss.board_h = round(result.width_mm, 1), round(result.height_mm, 1)
+    state.log(ss, f"Board measured with the camera: {result.width_mm:.1f} × {result.height_mm:.1f} mm")
+    ss.msg = ("success", f"Board {result.width_mm:.1f} × {result.height_mm:.1f} mm between the marker centres.")
 
 
 def page(st):
@@ -42,11 +129,15 @@ def page(st):
         st.subheader("Board")
         st.caption("The board is the rectangle between the centres of the 4 ArUco markers "
                    "(3 top-left, 2 top-right, 1 bottom-right, 0 bottom-left).")
-        c1, c2 = st.columns(2)
         calibrated = board.calibrated
-        c1.number_input("Width (mm)", 50.0, 2000.0, step=10.0, key="board_w", disabled=calibrated,
+        st.toggle("Size from the markers (camera)", key="auto_size", disabled=calibrated,
+                  help="Measures marker 0 -> 1 and 0 -> 3 with the D435 (needs its intrinsics and the right marker "
+                       "size) and follows changes. Off: type the size.")
+        c1, c2 = st.columns(2)
+        fixed = calibrated or ss.auto_size
+        c1.number_input("Width (mm)", 50.0, 2000.0, step=10.0, key="board_w", disabled=fixed,
                         help="Marker 0 to marker 1, centre to centre.")
-        c2.number_input("Height (mm)", 50.0, 2000.0, step=10.0, key="board_h", disabled=calibrated,
+        c2.number_input("Height (mm)", 50.0, 2000.0, step=10.0, key="board_h", disabled=fixed,
                         help="Marker 0 to marker 3, centre to centre.")
         c1.number_input("Margin (mm)", 0.0, 200.0, step=5.0, key="margin",
                         help="Tools stay this far from the edges. The markers sit at the corners.")
@@ -73,10 +164,31 @@ def page(st):
                 st.info("Not calibrated. The robot needs a calibration before it can draw or erase; "
                         "the UI demo works without.")
             st.button("Calibrate with the camera", on_click=_calibrate_camera, args=(ss,), type="primary",
-                      width="stretch", help="Move to the master view, find the 4 markers, fit the plane.")
+                      width="stretch",
+                      help="Guide the arm (Desk) until the camera sees all 4 markers fully, activate FCI, hold "
+                           "still, click. Reads the robot pose and ~1 s of images; the robot does not move.")
+            rep = ss.get("calib_report")
+            if calibrated and rep:
+                st.caption("Planes through each 3 markers (should agree to a fraction of a degree):  \n" +
+                           "  \n".join(f"markers {t}: {ang:.2f}° off, 4th marker {off:+.1f} mm off"
+                                        for t, ang, off in rep["triples"]))
             st.file_uploader("Load a calibration file (YAML)", type=["yaml", "yml"], key="calib_upload",
                              on_change=_load_calibration, args=(ss,),
                              help="board_calibration.yaml from the camera calibration, or the manual 4-corner one.")
+        with st.container(border=True):
+            st.markdown("**Size from the camera**")
+            st.button("Measure now", on_click=_measure_now, args=(ss,), width="stretch",
+                      help="Hold the camera still above the board, all 4 markers in view. Averages about 1 s.")
+            m = ss.get("size_meas")
+            if m:
+                e = m["edges"]
+                st.caption(f"{m['w']:.1f} × {m['h']:.1f} mm ({m['how']}, {m['stamp']}) · edges 0→1 {e['01']:.0f}, "
+                           f"3→2 {e['32']:.0f}, 0→3 {e['03']:.0f}, 1→2 {e['12']:.0f} mm")
+                if m["skew"] > SKEW_WARN_MM:
+                    st.warning(f"Opposite edges differ by {m['skew']:.0f} mm: the markers are not a rectangle, or a "
+                               "marker is printed at another size. Check with a tape measure.")
+            else:
+                st.caption("Not measured yet (needs the D435).")
         with st.container(border=True):
             st.markdown("**Markers**")
             st.caption("Print the marker sheet at 100 %, check the 10 cm bar, and stick IDs 0 to 3 with their "
@@ -101,11 +213,58 @@ def _camera_check(st, board):
             return
         markers = detect_markers(frame.image)
         st.image(render.image_to_jpeg_bytes(annotate(frame.image, markers)), width="stretch",
-                 caption=f"{len(markers)}/4 markers: " + (", ".join(map(str, sorted(markers))) or "none"))
+                 caption=f"{frame.source} · {len(markers)}/4 markers: " + (", ".join(map(str, sorted(markers))) or "none"))
+        problem = layout_problem(markers)
+        if problem:
+            st.error(problem)
+            return
+        if ss.get("auto_size") and not board.calibrated and frame.K is not None and len(markers) == 4:
+            _follow_markers(st, ss, frame)
         view = rectify(frame, board, px_per_mm=1.0)
         if view is None:
             st.warning("Need at least 2 markers in view to rectify the board.")
         else:
             st.image(view.image, width="stretch",
                      caption="Rectified with the markers. Straight board edges and a square grid mean the size is right.")
+        _plane_text(st, ss, board, frame)
     live()
+
+
+def _follow_markers(st, ss, frame):
+    """Auto size: measure every live frame, median over the last few, apply when it changed noticeably."""
+    from ..vision.board_size import measure
+    try:
+        r = measure([frame], float(ss.marker_mm))
+    except ValueError:
+        return
+    buf = ss.setdefault("size_buf", [])
+    buf.append((r.width_mm, r.height_mm, r.edges_mm, r.skew_mm))
+    del buf[:-LIVE_WINDOW]
+    if len(buf) < 5:
+        return
+    import numpy as np
+    w, h = float(np.median([b[0] for b in buf])), float(np.median([b[1] for b in buf]))
+    edges = {k: float(np.median([b[2][k] for b in buf])) for k in buf[0][2]}
+    if abs(w - ss.board_w) > APPLY_MM or abs(h - ss.board_h) > APPLY_MM or not ss.get("size_meas"):
+        from ..vision.board_size import BoardSize
+        _store_size(ss, BoardSize(w, h, edges, max(abs(edges["01"] - edges["32"]), abs(edges["03"] - edges["12"])),
+                                  len(buf)), "live")
+        st.rerun()             # whole page: the sidebar and the board follow the new size
+
+
+def _plane_text(st, ss, board, frame):
+    """The board plane: from the calibration (robot base frame) and live from the camera (camera frame)."""
+    from ..vision.board_size import plane_from_frame
+    eq = board.plane_equations()
+    if eq:
+        st.markdown("**Board plane** · robot base frame, metres (calibration)")
+        st.code(f"{eq[0]}\n{eq[1]}", language=None)
+    p = plane_from_frame(frame, float(ss.marker_mm))
+    if p is None:
+        if not eq:
+            st.caption("Board plane: needs the D435 (intrinsics) and all 4 markers in view, or a calibration.")
+        return
+    st.markdown("**Board plane** · camera frame, mm (live, from the 4 markers)")
+    res = ", ".join(f"{i}: {r:+.1f}" for i, r in p.residuals_mm.items())
+    st.code(f"{p.equation()}\nmarker distance from the plane (mm): {res}\n"
+            f"tilt to the camera axis: {p.tilt_deg:.1f}°", language=None)

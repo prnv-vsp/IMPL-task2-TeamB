@@ -134,5 +134,55 @@ class VisionTests(unittest.TestCase):
         np.testing.assert_allclose(g.to_base(0, 300), [0.15, -0.55, -0.01], atol=1e-9)
 
 
+class BoardSizeTests(unittest.TestCase):
+    def test_measures_a_tilted_board(self):
+        import cv2
+        import numpy as np
+        from erasebot.vision.board_size import _edges, marker_centres_3d
+        K = np.array([[915.0, 0, 640], [0, 915.0, 360], [0, 0, 1]])
+        W, H, s = 533.0, 610.0, 50.0
+        centres = {0: (0, 0), 1: (W, 0), 2: (W, H), 3: (0, H)}                   # board frame, mm
+        rv = np.array([0.25, -0.15, 1.3])                                           # board tilted and turned
+        tv = np.array([-250.0, -300.0, 700.0])
+        corners = {}
+        for i, (x, y) in centres.items():
+            obj = np.array([[x - s / 2, y + s / 2, 0], [x + s / 2, y + s / 2, 0],
+                            [x + s / 2, y - s / 2, 0], [x - s / 2, y - s / 2, 0]], float)
+            corners[i] = cv2.projectPoints(obj, rv, tv, K, None)[0].reshape(4, 2)
+        P = marker_centres_3d(corners, s, K)
+        e = _edges(P)
+        from erasebot.vision.board_size import plane
+        pl = plane(P)
+        R = cv2.Rodrigues(rv)[0]
+        n_true = -R[:, 2] if R[2, 2] > 0 else R[:, 2]               # board z in the camera frame, facing it
+        self.assertGreater(abs(float(pl.n @ n_true)), 0.9999)
+        self.assertLess(max(abs(r) for r in pl.residuals_mm.values()), 0.5)
+        self.assertAlmostEqual(float(pl.n @ tv + pl.d), 0.0, delta=0.5)    # the board origin lies on it
+        self.assertAlmostEqual(e["01"], W, delta=1.0)
+        self.assertAlmostEqual(e["32"], W, delta=1.0)
+        self.assertAlmostEqual(e["03"], H, delta=1.0)
+        self.assertAlmostEqual(e["12"], H, delta=1.0)
+
+
+class LayoutTests(unittest.TestCase):
+    @staticmethod
+    def markers(centres):
+        import numpy as np
+        return {i: np.array([[x - 5, y - 5], [x + 5, y - 5], [x + 5, y + 5], [x - 5, y + 5]], float)
+                for i, (x, y) in centres.items()}
+
+    def test_layout_check(self):
+        from erasebot.vision.rectify import layout_problem
+        ok = {3: (100, 100), 2: (500, 100), 1: (500, 400), 0: (100, 400)}         # 3 2 / 0 1 in the image
+        self.assertIsNone(layout_problem(self.markers(ok)))
+        turned = {3: (500, 100), 2: (500, 400), 1: (100, 400), 0: (100, 100)}     # same board, camera turned 90 deg
+        self.assertIsNone(layout_problem(self.markers(turned)))
+        swapped = {**ok, 2: ok[3], 3: ok[2]}
+        self.assertIn("2 and 3", layout_problem(self.markers(swapped)))
+        mirrored = {**ok, 1: ok[3], 3: ok[1]}
+        self.assertIn("mirrored", layout_problem(self.markers(mirrored)))
+        self.assertIsNone(layout_problem(self.markers({0: ok[0], 1: ok[1]})))   # not all 4: no verdict
+
+
 if __name__ == "__main__":
     unittest.main()

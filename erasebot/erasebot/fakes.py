@@ -146,7 +146,7 @@ class FakeCamera:
                                   borderMode=cv2.BORDER_CONSTANT, borderValue=(112, 108, 102))
         grad = np.linspace(0.93, 1.05, w)[None, :, None] * np.linspace(1.03, 0.96, h)[:, None, None]
         out = img * grad + self._rng.normal(0, 2.5, img.shape)
-        return CameraFrame(np.clip(out, 0, 255).astype(np.uint8), time.time(), source="fake")
+        return CameraFrame(np.clip(out, 0, 255).astype(np.uint8), time.time(), source="Simulated camera")
 
     def close(self) -> None:
         pass
