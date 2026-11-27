@@ -24,7 +24,9 @@ from .plans import _min_jerk, _rot_error, _rotvec_to_R
 INSET = 0.25           # touch points: this fraction of the way from each corner to the centre
 APPROACH = 0.030       # m above the camera plane where the slow descent starts
 HOVER = 0.050          # m above the plane when moving between points
-OVERTRAVEL = 0.015     # m below the camera plane before giving up
+OVERTRAVEL = 0.015     # m: give up when the TOOL is this far below the camera plane without contact
+LAG_ALLOWANCE = 0.050  # m the TARGET may go further down: with soft gains + joint friction the tool hangs 1-3 cm
+                       # behind its target, so the spring needs the extra travel to build up the contact force
 BASELINE = 0.005       # m: force samples over the first 5 mm of the descent give the in-air value
 REACH = 0.78           # m from the robot base: touch points further away are pulled in towards the centre
                        # (the FR3 reaches ~0.855 m; at the edge it cannot push, and the loop's safety stops at 0.85)
@@ -96,8 +98,8 @@ class TouchPlan:
         for k, (_, xy) in enumerate(self.targets):
             move(B(xy, HOVER), travel)
             move(B(xy, APPROACH), 0.03)
-            end = B(xy, -OVERTRAVEL)
-            segs.append(_Seg(pos, end, (APPROACH + OVERTRAVEL) / speed, "descend", k))
+            end = B(xy, -(OVERTRAVEL + LAG_ALLOWANCE))
+            segs.append(_Seg(pos, end, (APPROACH + OVERTRAVEL + LAG_ALLOWANCE) / speed, "descend", k))
             pos = end
             move(B(xy, HOVER), 0.03)                          # replaced by a retract from the stop point
         move(B(self.targets[-1][1], 0.10), 0.05)
@@ -160,7 +162,8 @@ class TouchPlan:
                 self._base[k] = base = float(np.median(air)) if air else float(f_normal)
         else:
             base = self._base[k]
-        if f_normal - base > self.f_stop or t - self._t0[i] >= s.duration:
+        below = self.board.height(ee_pos) < -OVERTRAVEL           # the tool itself went past: no board there
+        if f_normal - base > self.f_stop or below or t - self._t0[i] >= s.duration:
             self._finish(i, t, base)
 
     def _finish(self, i, t, base):

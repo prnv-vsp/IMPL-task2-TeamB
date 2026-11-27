@@ -113,6 +113,29 @@ def page(st):
                   help="Drawing and erasing drive the whole path this high above the board: nothing is touched, "
                        "no tool needed. For trying a trajectory on the real robot first.")
         st.number_input("Dry run height (mm)", 20.0, 200.0, step=10.0, key="dry_height_mm", disabled=not ss.dry_run)
+        st.radio("Control mode", ["impedance", "position"], key="control_mode",
+                 format_func={"impedance": "Impedance (force)", "position": "Position (like DrawBot)"}.get,
+                 help="Impedance: our 1 kHz loop pulls the tool to the path with a spring and pushes with the set "
+                      "force. Position: the robot's own Cartesian pose controller follows the path stiffly (no lag, "
+                      "no stick-slip), the tool goes the press depth into the board and the pen spring makes the "
+                      "force, as in the drawing assignment. The touch calibration always uses impedance.")
+        if ss.control_mode == "position":
+            c1, c2 = st.columns(2)
+            c1.number_input("Press depth (mm)", 0.0, 5.0, step=0.5, key="press_mm",
+                            help="How far the tool goes into the board while drawing / erasing. The pen holder "
+                                 "spring turns this into the contact force (DrawBot: 0 to 1 mm).")
+            c2.number_input("Force stop (N)", 3.0, 25.0, step=1.0, key="position_max_force",
+                            help="Above this force along the board normal the path slows down to a stop.")
+            c1, c2 = st.columns(2)
+            c1.radio("Corners", ["smooth", "stop"], key="position_corners",
+                     format_func={"smooth": "Smooth", "stop": "Stop at every point"}.get,
+                     help="The robot's pose controller rejects a jump in the velocity. Smooth: each corner is "
+                          "rounded and the speed drops only as much as the curve needs (no stop, no jump). Stop at "
+                          "every point: each segment starts and ends at rest (DrawBot style, slow).")
+            c2.number_input("Corner cut (mm)", 0.1, 3.0, step=0.1, key="corner_cut_mm",
+                            disabled=ss.position_corners != "smooth",
+                            help="How far a rounded corner may pass from the corner point. 0.8 mm: a 90 deg "
+                                 "corner gets a ~2 mm radius (below the pen's line width). Larger = faster corners.")
         with st.expander("Real robot controller"):
             st.caption("Defaults = tested on the FR3 (2026-11-23): stiffness x0.5, rotation x0.5, no integral, "
                        "full speed, hold 1.5 s at the end.")
@@ -140,6 +163,13 @@ def page(st):
                  format_func={"app": "In the app", "window": "MuJoCo window", "both": "Both"}.get,
                  help="In the app: an image in the run panel. MuJoCo window: MuJoCo's own 3D window, smooth, "
                       "turn and zoom with the mouse; closing it stops the job.")
+        st.toggle("Simulate with the real-robot controller", key="sim_use_real_controller",
+                  help="On: the simulation uses the stiffness, rotation, integral, speed and hold settings of "
+                       "'Real robot controller' below, so you can tune them in the sim first. Off: the sim's own "
+                       "defaults (stiffness x1, integral 1500).")
+        st.slider("Sim joint friction ×", 0.5, 4.0, step=0.25, key="sim_friction",
+                  help="Scales the MuJoCo model's joint friction (~1.1 Nm on joints 1-4). The real FR3 has more "
+                       "friction: raise it until the sim trembles like the robot, then tune the gains.")
         st.slider("3D view in the app (frames per second)", 2, 15, key="sim_fps",
                   disabled=ss.sim_display == "window",
                   help="Above ~15 the page itself becomes the limit; use the MuJoCo window for smooth motion.")

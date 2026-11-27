@@ -37,6 +37,16 @@ PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated boar
 TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}      # pen: MEASURE; eraser: Pranav's DUSTER_PAD_BELOW_TCP
 
 
+def _corners(ms, extra) -> None:
+    """Position control: how the strokes' corners are driven (the pose controller rejects a velocity jump).
+    "smooth" (default): rounded corners + a speed profile, no stop; "stop": a stop at every point (DrawBot style)."""
+    if extra.get("position_corners", "smooth") == "stop":
+        ms.stop_at_points = True
+    else:
+        ms.smooth = True
+        ms.corner_cut = float(extra.get("corner_cut_mm", 0.8)) / 1000
+
+
 class ImpedanceRunner:
     def __init__(self, backend: str, world=None, speed: float = 2.0):
         if backend not in ("sim", "real"):
@@ -99,6 +109,9 @@ class ImpedanceRunner:
             return self._run_relative(job)
         if job.settings.extra.get("mode") == "home":
             return self._run_home(job)
+        if (self.backend == "real" and job.settings.extra.get("control_mode") == "position"
+                and job.settings.extra.get("mode") != "touch"):
+            return self._run_position(job)
         t_wall = time.time()
         try:
             config, Board, Safety, run, report, CartesianImpedance = link.core()
@@ -111,7 +124,8 @@ class ImpedanceRunner:
             speed = float(st.extra.get("sim_speed", self.speed))
             # hold the last point before finishing: soft gains settle slowly (run_square: 1.5 s; 0.5 s ended
             # the run while the arm was still moving)
-            settle = float(st.extra.get("real_settle_s", 1.5)) if self.backend == "real" else 0.5
+            real_ctrl = self.backend == "real" or bool(st.extra.get("sim_use_real_controller"))
+            settle = float(st.extra.get("real_settle_s", 1.5)) if real_ctrl else 0.5
             self._update(message="connecting to the robot (FCI)" if self.backend == "real"
                          else "building the simulation")
             t_conn = time.time()
@@ -127,7 +141,11 @@ class ImpedanceRunner:
                                 press_s=MotionSettings.press_s if tool == "pen" else config.PRESS_TIME,
                                 depth=0.005 if tool == "pen" else 0.002,
                                 hover=float(st.extra.get("dry_height", 0.05)) if dry else 0.0)
-            if self.backend == "real":
+            position = st.extra.get("control_mode") == "position" and not touch
+            if position:                                  # sim: position control approximated (stiff spring)
+                ms.push_n, ms.depth = 0.0, float(st.extra.get("press_mm", 1.0)) / 1000
+                _corners(ms, st.extra)
+            if real_ctrl:                                # the real robot, or the sim tuning for it
                 scale = float(st.extra.get("real_speed_scale", 1.0))
                 ms.speed, ms.travel, ms.vertical = ms.speed * scale, ms.travel * scale, ms.vertical * scale
                 # like run_square on the FR3: free moves at most 0.15 m/s average (min-jerk peak ~0.28 m/s);
@@ -148,15 +166,22 @@ class ImpedanceRunner:
                 plan = strokes_plan(job.board, board, strokes, s0.ee_pos, s0.ee_rot, ms)
                 u_range, v_range = work_area_uv(job.board, strokes, pad_m=0.03 if tool == "eraser" else 0.0)
             safety = Safety(board, u_range=u_range, v_range=v_range)
-            if self.backend == "sim":
+            if self.backend == "sim" and position:
+                ctrl = CartesianImpedance(s0.q, gain_scale=3.0, ki=config.KI_TRANS)
+                self._log(f"simulation of POSITION control (approximated by a stiff spring x3), press "
+                          f"{ms.depth * 1000:g} mm, no push force")
+            elif self.backend == "sim" and not st.extra.get("sim_use_real_controller"):
                 ctrl = CartesianImpedance(s0.q, gain_scale=1.0, ki=config.KI_TRANS)
+                self._log("simulation controller: stiffness x1, rotation x1, integral "
+                          f"{config.KI_TRANS:g} (sim defaults)")
             else:
                 # Defaults = tested on the FR3 (2026-11-23): stiffness x0.5, rotation x0.5, no integral
                 gain = float(st.extra.get("real_gain_scale", REAL_GAIN))
                 rot = float(st.extra.get("real_rot_gain_scale", REAL_ROT_GAIN))
                 ki = float(st.extra.get("real_ki", config.REAL["ki"]))
                 ctrl = CartesianImpedance(s0.q, gain_scale=gain, ki=ki, rot_gain_scale=rot)
-                self._log(f"real robot: stiffness x{gain:g}, rotation x{rot:g}, integral {ki:g}, "
+                self._log(f"{'real robot' if self.backend == 'real' else 'simulation with the real-robot controller'}: "
+                          f"stiffness x{gain:g}, rotation x{rot:g}, integral {ki:g}, "
                           f"speed x{float(st.extra.get('real_speed_scale', 1.0)):g}, hold {settle:g} s at the end")
             self._log(f"touch calibration, {len(plan.targets)} points, {tool}, stop at "
                       f"{st.extra.get('touch_stop_n', 3.0)} N" if touch else
@@ -249,6 +274,8 @@ class ImpedanceRunner:
                 reason = "stopped by the user"
             push = st.force_n if tool == "eraser" else None
             summary = report(log, board, push) if len(log["t"]) else "no samples"
+            if len(log["t"]) > 200:
+                summary += "\n" + tremble_text(log, board.normal)
             if self.backend == "real" and state_is_error(reason):
                 try:
                     from .pose import errors_text
@@ -408,6 +435,111 @@ class ImpedanceRunner:
             self._update(state="error", message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
 
+    def _run_position(self, job: Job):
+        """Real robot, position control like DrawBot: the robot's own Cartesian pose controller follows the plan,
+        the tool goes `press depth` into the board, no push force (erasebot/robot/pose_runner.py)."""
+        t_wall = time.time()
+        robot = None
+        try:
+            from types import SimpleNamespace
+            from .pose import errors_text, recover_if_needed
+            from .pose_runner import as_T, run_pose_control
+            config = link.core()[0]
+            board = link.board_for(job.board, "real")
+            st = job.settings
+            dry = bool(st.extra.get("dry_run"))
+            strokes = job.strokes.strokes
+            tool = "eraser" if any(s.tool == "eraser" for s in strokes) else "pen"
+            press = float(st.extra.get("press_mm", 1.0)) / 1000
+            max_force = float(st.extra.get("position_max_force", 15.0))
+            scale = float(st.extra.get("real_speed_scale", 1.0))
+            ms = MotionSettings(push_n=0.0, speed=st.speed_mm_s / 1000 * scale,
+                                travel=min(st.travel_mm_s / 1000 * scale, REAL_TRAVEL_MAX),
+                                lift=st.lift_mm / 1000, entry=config.ENTRY_HEIGHT, depth=0.0 if dry else press,
+                                hover=float(st.extra.get("dry_height", 0.05)) if dry else 0.0)
+            _corners(ms, st.extra)
+            ms.vertical *= scale
+            self._update(message="connecting to the robot (FCI)")
+            self._check_tool(job, tool, dry)
+            link.franka_robot_class()                     # pylibfranka + the no-RT-kernel fallback
+            import pylibfranka as plf
+            robot = plf.Robot(st.robot_ip, plf.RealtimeConfig.kEnforce if link.realtime_kernel()
+                              else plf.RealtimeConfig.kIgnore)
+            robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
+                                         [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
+            # Franka's internal Cartesian stiffness for the pose controller: 3000 N/m (as move_x.py), so pressing the
+            # tool 1 mm into a rigid board costs at most ~3 N even without the pen holder's spring
+            robot.set_cartesian_impedance([3000.0, 3000.0, 3000.0, 300.0, 300.0, 300.0])
+            tip = TOOL_TIP_BELOW_TCP[tool] if TOOL_TIP_BELOW_TCP[tool] is not None else config.DUSTER_PAD_BELOW_TCP
+            NE_T_EE = np.eye(4)
+            NE_T_EE[2, 3] = tip
+            robot.set_EE(NE_T_EE.reshape(-1, order="F").tolist())     # O_T_EE = the tool tip
+            recover_if_needed(robot, self._log)
+            T0 = as_T(robot.read_once().O_T_EE_c)                       # start exactly at the commanded pose
+            s0 = SimpleNamespace(ee_pos=T0[:3, 3].copy(), ee_rot=T0[:3, :3].copy())
+            self._update(message="checking and planning the path")
+            _preflight(board, s0, job, strokes, ms, config)
+            plan = strokes_plan(job.board, board, strokes, s0.ee_pos, s0.ee_rot, ms)
+            settle = float(st.extra.get("real_settle_s", 1.5))
+            self._log(f"POSITION control (robot's Cartesian pose controller): {len(strokes)} strokes, "
+                      + (f"DRY RUN {ms.hover * 1000:.0f} mm above the board" if dry else
+                         f"press {press * 1000:g} mm into the board, no push force")
+                      + f", tool tip {tip * 1000:.0f} mm below the TCP, force stop {max_force:g} N, "
+                        f"plan {plan.duration:.1f} s")
+            self._update(message="moving to the start", forces=[])
+
+            def on_status(t, tau, Tm, f_rel, stopping):
+                x, y, h = _ui_xyh(job.board, board, Tm[:3, 3])
+                k = plan.stroke_at(tau)
+                msg = ("stopping" if stopping else "moving to the start" if k < 0 and tau < plan.duration / 2
+                       else "moving away from the board" if k < 0 else
+                       f"stroke {k + 1}/{len(strokes)}" + (" (dry run)" if dry else ""))
+                with self._lock:
+                    fh = self._status.forces
+                    fh.append((round(t, 3), round(max(f_rel, 0.0), 2)))
+                    while fh and fh[0][0] < t - FORCE_HISTORY_S:
+                        fh.pop(0)
+                self._update(progress=min(tau / plan.duration, 1.0), tool_xy_mm=(x, y), tool_down=h < 0.001,
+                             force_n=max(f_rel, 0.0), stroke_index=max(k, 0) + 1, message=msg)
+
+            reason, log = run_pose_control(
+                lambda: robot.start_cartesian_pose_control(plf.ControllerMode.CartesianImpedance),
+                plan, board.normal, max_force, self._stop.is_set, on_status, settle)
+            if len(log["t"]):
+                err = np.linalg.norm(log["pos"] - log["target"], axis=1) * 1000
+                self._log(f"duration {log['t'][-1]:.1f} s | tracking error mean {err.mean():.1f} mm, max {err.max():.1f} mm"
+                          f" | peak force {max(log['f'].max(), 0.0):.1f} N")
+                if len(log["t"]) > 20:
+                    self._log(tremble_text({"t": log["t"], "pos": log["pos"]}, board.normal))
+            state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
+            self._update(state=state, progress=1.0 if state == "done" else self._status.progress, tool_down=False,
+                         message=f"{reason} ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {reason}")
+        except Exception as exc:
+            why = ""
+            try:
+                from .pose import errors_text
+                why = errors_text(robot.read_once().last_motion_errors) if robot is not None else ""
+            except Exception:
+                pass
+            msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
+            self._update(state="error", tool_down=False, message=msg)
+            self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+
+    def _check_tool(self, job, tool, dry):
+        """Real robot: the station says the right tool is held; an eraser must really be grasped."""
+        if dry:
+            return
+        if job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
+            raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now').")
+        if tool == "eraser":
+            from .gripper_link import status as gripper_status
+            g = gripper_status(job.settings.robot_ip, "eraser")
+            self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']}")
+            if not g["ok"]:
+                raise RuntimeError(f"The eraser is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']}"
+                                   f" (expected {g['expected_mm']:.1f} ± {g['tol_mm']:.0f} mm). Grasp it (Station mode).")
+
     def _write_log(self, job, text):
         """Every job's outcome (and the traceback of an error) in logs/robot_runs.log, for later diagnosis."""
         try:
@@ -423,7 +555,13 @@ class ImpedanceRunner:
     def _robot(self, job, tool, board, config, dry=False):
         if self.backend == "sim":                 # the simulated arm starts at the home pose
             from . import home
-            return link.sim_robot_class()(board, q0=home.q_rad(home.load()["q_deg"]))
+            robot = link.sim_robot_class()(board, q0=home.q_rad(home.load()["q_deg"]))
+            k = float(job.settings.extra.get("sim_friction", 1.0))
+            if k != 1.0:                          # joint friction (MuJoCo frictionloss) x k, to resemble the FR3
+                robot.model.dof_frictionloss[:7] *= k
+                self._log(f"simulation joint friction x{k:g}: "
+                          + ", ".join(f"{v:.2f}" for v in robot.model.dof_frictionloss[:7]) + " Nm")
+            return robot
         FrankaRobot = link.franka_robot_class()
         if not dry and job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
             raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now'). "
@@ -445,6 +583,26 @@ class ImpedanceRunner:
             T[2, 3] = tip
             robot.robot.set_EE(np.asarray(T, float).reshape(-1, order="F").tolist())
         return robot
+
+
+def tremble(log, normal, window_s=0.05) -> tuple[float, float]:
+    """How much the tool jitters: RMS of the tool speed after removing its slow part (a 50 ms moving average),
+    along the board normal and in the board plane, in mm/s. Smooth motion: ~0; stick-slip / chatter: several mm/s."""
+    t, p = np.asarray(log["t"]), np.asarray(log["pos"])
+    dt = float(np.median(np.diff(t))) if len(t) > 1 else 0.001
+    v = np.diff(p, axis=0) / dt
+    n = max(3, int(window_s / dt))
+    smooth = np.vstack([np.convolve(v[:, k], np.ones(n) / n, mode="same") for k in range(3)]).T
+    fast = (v - smooth)[n:-n] if len(v) > 2 * n else v - smooth
+    along = fast @ np.asarray(normal, float)
+    inplane = fast - np.outer(along, normal)
+    return float(np.sqrt(np.mean(along ** 2)) * 1000), float(np.sqrt(np.mean(np.sum(inplane ** 2, axis=1))) * 1000)
+
+
+def tremble_text(log, normal) -> str:
+    a, b = tremble(log, normal)
+    verdict = "smooth" if max(a, b) < 2 else "some trembling" if max(a, b) < 8 else "TREMBLING"
+    return f"tremble (fast speed changes): {a:.1f} mm/s along the normal, {b:.1f} mm/s in the plane -> {verdict}"
 
 
 def state_is_error(reason: str) -> bool:
