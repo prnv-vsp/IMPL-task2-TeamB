@@ -236,6 +236,28 @@ Our URDF and MuJoCo's FR3 put the hand TCP at the same place (0.00 mm). Not cove
 force is exact (the FR3's estimate is noisy, with an offset), and the real pen holder has
 a spring, so its contact is softer than the MuJoCo pad's.
 
+## Duster-pad calibration: `tcp_calibration_duster.py`
+
+The same touch-off with the duster in the gripper (it imports `tcp_calibration.py`: same 5
+points, moves, 2 mm/s descent, 1 N contact, 3 N stop). `--pad-offset` (hand TCP -> pad face,
+default 31 mm from CAD = `impedance_sim/config.py` `DUSTER_PAD_BELOW_TCP`) replaces the pen
+length; wipe with the same value. The output `duster_calibration.yaml` has both formats: ours
+(`board`, `plane_normal_form`) and Pranav's (`T_base_drawing`), so
+`impedance_sim/run_real.py --calib duster_calibration.yaml` wipes on the touched plane.
+
+```bash
+# MuJoCo (the fake's tool is the duster, truly 31 mm)
+PYTHONPATH=$PWD/tests/mujoco_fake:$PYTHONPATH python3 tcp_calibration_duster.py --ip fake \
+    --board ~/Documents/IMPL-task2-TeamB-mujoco/impedance_sim/calib/sim_board.yaml
+# real robot (asks before moving)
+python3 tcp_calibration_duster.py --ip 172.16.0.2 --board board_calibration.yaml
+```
+
+MuJoCo, nominal 36 mm and a camera plane 3 mm too high: touched plane 0.09 deg from the true
+board, contacts within 0.7 mm of the expected height, 0.10 mm RMS. The flat pad scatters more
+than the pen tip (~0.5 mm): a ~1 deg hand tilt under impedance makes its rim touch first. The
+offset estimate (28.2 mm) carries the camera's 3 mm error, as with the pen; wiping does not need it.
+
 ## Known limits
 
 - **hand -> camera comes from CAD.** Expect a few mm of error until a hand-eye calibration
