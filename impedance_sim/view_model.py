@@ -1,9 +1,9 @@
 """Look at the robot + tool model (kinematic: no physics, the arm is posed by IK).
 
-    python view_model.py [--calib CALIB]
+    python view_model.py [--calib CALIB] [--tool duster|pen]
 
-    SPACE  open / close the gripper (duster hidden while open)
-    ENTER  pad flat on the board  <->  6 cm above it
+    SPACE  open / close the gripper (tool hidden while open)
+    ENTER  pad / pen tip on the board  <->  6 cm above it
     Ctrl+right-drag etc.: normal MuJoCo viewer controls. Close the window to quit.
 Prints the clearance of every tool part above the board when the pad is down.
 """
@@ -16,10 +16,12 @@ import numpy as np
 
 import config as C
 from board import Board
-from sim_robot import FINGER_QPOS, build_model, init_data
+from sim_robot import FINGER_QPOS, build_model, grip_width_for, init_data
 
+# FR3 joint angles q1..q7 (rad) with the tool roughly above the sim board. Only the
+# starting guess for the IK below: it picks the elbow-up arm pose the IK converges to.
 Q_ABOVE_BOARD = [-0.3963, 0.0976, -0.4581, -2.2466, 0.056, 2.337, -0.1046]
-TOOL_GEOMS = ["left_attachment", "right_attachment", "duster_mesh", "camera_mount", "d435"]
+OTHER_PARTS = ["left_attachment", "right_attachment", "camera_mount", "d435"]
 
 
 def ik(m, d, site, p_des, R_des, iters=300):
@@ -38,10 +40,10 @@ def ik(m, d, site, p_des, R_des, iters=300):
     mujoco.mj_forward(m, d)
 
 
-def clearance(m, d, board):
+def clearance(m, d, board, tool="duster"):
     """Lowest point of each tool part above the board (mm)."""
     out = {}
-    for name in TOOL_GEOMS:
+    for name in [f"{tool}_mesh"] + OTHER_PARTS:
         g = m.geom(name)
         R = d.geom_xmat[g.id].reshape(3, 3)
         if g.type[0] == mujoco.mjtGeom.mjGEOM_MESH:
@@ -58,11 +60,13 @@ def clearance(m, d, board):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--calib", default=str(C.SIM_BOARD_YAML))
+    p.add_argument("--tool", default="duster", choices=["duster", "pen"])
     a = p.parse_args()
     board = Board.load(a.calib)
-    m = build_model(board)
+    m = build_model(board, a.tool)
     d = mujoco.MjData(m)
-    init_data(m, d, Q_ABOVE_BOARD)
+    grip = grip_width_for(a.tool)
+    init_data(m, d, Q_ABOVE_BOARD, grip)
     R_down = board.tool_rotation(np.diag([1.0, -1, -1]))
     centre = (np.mean(C.WIPE_U), np.mean(C.WIPE_V))
     st = {"open": False, "h": 0.0}
@@ -71,8 +75,8 @@ def main():
         ik(m, d, "tcp", board.to_base(*centre, st["h"]), R_down)
 
     pose()
-    print("pad on the board, lowest point of each part above it (mm):")
-    for k, v in clearance(m, d, board).items():
+    print(f"{a.tool} on the board, lowest point of each part above it (mm):")
+    for k, v in clearance(m, d, board, a.tool).items():
         print(f"  {k:18s} {v:6.1f}")
     st["h"] = 0.06
     pose()
@@ -84,16 +88,16 @@ def main():
             st["h"] = 0.0 if st["h"] else 0.06
             pose()
 
-    duster = m.geom("duster_mesh").id
-    g = C.GRIP_WIDTH / 2
+    tool_geom = m.geom(f"{a.tool}_mesh").id
+    g = grip / 2
     with mujoco.viewer.launch_passive(m, d, key_callback=key) as v:
         v.cam.lookat[:] = d.site_xpos[m.site("tcp").id]
         v.cam.distance = 0.5
         while v.is_running():
-            target = 0.02 if st["open"] else C.GRIP_WIDTH / 2
+            target = 0.02 if st["open"] else grip / 2
             g += np.clip(target - g, -0.0005, 0.0005)          # ~2.5 cm/s per finger
             d.qpos[FINGER_QPOS] = g
-            m.geom_rgba[duster, 3] = 0.0 if g > C.GRIP_WIDTH / 2 + 0.002 else 1.0
+            m.geom_rgba[tool_geom, 3] = 0.0 if g > grip / 2 + 0.002 else 1.0
             mujoco.mj_forward(m, d)
             v.sync()
             time.sleep(0.02)

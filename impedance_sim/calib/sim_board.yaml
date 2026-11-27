@@ -52,3 +52,73 @@ T_base_drawing:
   - 1.0
 method: 'simulation: Yash''s sim marker layout (exact, no measurement)'
 stamp: '2026-11-23 13:13:36'
+# Yash's format (calibration_sim.py / calibration_real.py), for tcp_calibration.py
+board:
+  frame: robot base, metres
+  corners:
+    0:
+    - 0.15
+    - -0.55
+    - -0.01
+    1:
+    - 0.6
+    - -0.55
+    - -0.01
+    2:
+    - 0.6
+    - -0.25
+    - -0.01
+    3:
+    - 0.15
+    - -0.25
+    - -0.01
+  edges:
+  - from: 0
+    to: 1
+    length: 0.45
+    vector:
+    - 0.45
+    - 0.0
+    - 0.0
+    direction:
+    - 1.0
+    - 0.0
+    - 0.0
+  - from: 1
+    to: 2
+    length: 0.3
+    vector:
+    - 0.0
+    - 0.3
+    - 0.0
+    direction:
+    - 0.0
+    - 1.0
+    - 0.0
+  - from: 2
+    to: 3
+    length: 0.45
+    vector:
+    - -0.45
+    - 0.0
+    - 0.0
+    direction:
+    - -1.0
+    - 0.0
+    - 0.0
+  - from: 3
+    to: 0
+    length: 0.3
+    vector:
+    - 0.0
+    - -0.3
+    - 0.0
+    direction:
+    - 0.0
+    - -1.0
+    - 0.0
+  normal:
+  - 0.0
+  - 0.0
+  - 1.0
+  note: same board in Yash's calibration format (tcp_calibration.py reads this section)

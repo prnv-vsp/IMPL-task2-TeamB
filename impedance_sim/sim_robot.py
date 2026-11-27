@@ -56,7 +56,8 @@ def _add_franka_hand(spec, link7):
     return spec.body("hand")
 
 
-def build_model(board: Board) -> mujoco.MjModel:
+def build_model(board: Board, tool: str = "duster") -> mujoco.MjModel:
+    """tool: "duster" (wiping) or "pen" (drawing); either is held fixed in the hand."""
     fr3_xml = C.FR3_MODEL_DIR / "fr3.xml"
     if not fr3_xml.exists():
         raise FileNotFoundError(f"FR3 model not found at {fr3_xml}. See README "
@@ -127,18 +128,34 @@ def build_model(board: Board) -> mujoco.MjModel:
         cam.add_geom(name="camera_mass", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.005],
                      mass=C.CAMERA_MASS, contype=0, conaffinity=0, group=4)
 
-    # --- Duster: handle end against the attachments' lip (fixed to the hand = firm grasp)
-    duster = hand.add_body(name="duster", pos=[0, 0, C.DUSTER_HANDLE_END_FROM_FLANGE])
-    duster.add_geom(name="duster_mesh", type=mujoco.mjtGeom.mjGEOM_MESH, meshname="duster",
-                    rgba=[0.35, 0.35, 0.42, 1], mass=C.DUSTER_MASS, **_VISUAL)
-    duster.add_geom(name="pad", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                    pos=[0, 0, C.DUSTER_LENGTH - 0.004], size=[C.PAD_CONTACT_WIDTH / 2, 0.004],
-                    rgba=[0.1, 0.4, 0.9, 0.6], mass=0, group=3,
-                    friction=[0.3, 0.005, 0.0001], solref=[0.02, 1.5], priority=1)
-    duster.add_site(name="tcp", pos=[0, 0, C.DUSTER_LENGTH], size=[0.004, 0, 0])
+    # The tool is fixed to the hand (= firm grasp). Either way the contact geom is "pad"
+    # and the controlled point is the "tcp" site, so the controller and loop don't change.
+    contact = dict(friction=[0.3, 0.005, 0.0001], solref=[0.02, 1.5], priority=1)
+    if tool == "duster":
+        # handle end against the attachments' lip
+        body = hand.add_body(name="duster", pos=[0, 0, C.DUSTER_HANDLE_END_FROM_FLANGE])
+        body.add_geom(name="duster_mesh", type=mujoco.mjtGeom.mjGEOM_MESH, meshname="duster",
+                      rgba=[0.35, 0.35, 0.42, 1], mass=C.DUSTER_MASS, **_VISUAL)
+        body.add_geom(name="pad", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                      pos=[0, 0, C.DUSTER_LENGTH - 0.004], size=[C.PAD_CONTACT_WIDTH / 2, 0.004],
+                      rgba=[0.1, 0.4, 0.9, 0.6], mass=0, group=3, **contact)
+        body.add_site(name="tcp", pos=[0, 0, C.DUSTER_LENGTH], size=[0.004, 0, 0])
+        # (flat cylinder on the board gets several contact points: MuJoCo's multi-CCD is on by default)
+    elif tool == "pen":
+        # hexagonal face against the attachments' lip, tip away from the hand (STL flipped about x)
+        body = hand.add_body(name="pen", pos=[0, 0, C.PEN_CAP_END_FROM_FLANGE])
+        spec.add_mesh(name="pen", file=str(C.ASSETS / "pen_with_attachment.stl"), scale=mm)
+        body.add_geom(name="pen_mesh", type=mujoco.mjtGeom.mjGEOM_MESH, meshname="pen",
+                      pos=[0, 0, C.PEN_CAP_TOP_IN_STL], quat=[0, 1, 0, 0],
+                      rgba=[0.1, 0.3, 0.9, 1], mass=C.PEN_MASS, **_VISUAL)
+        body.add_geom(name="pad", type=mujoco.mjtGeom.mjGEOM_SPHERE,       # rounded tip
+                      pos=[0, 0, C.PEN_LENGTH - C.PEN_TIP_RADIUS], size=[C.PEN_TIP_RADIUS, 0, 0],
+                      rgba=[0.1, 0.4, 0.9, 0.6], mass=0, group=3, **contact)
+        body.add_site(name="tcp", pos=[0, 0, C.PEN_LENGTH], size=[0.004, 0, 0])
+    else:
+        raise ValueError(f"tool must be 'duster' or 'pen', not {tool!r}")
     for side in ("left", "right"):                        # the grasp is modelled as rigid
-        spec.add_exclude(bodyname1=f"{side}_finger", bodyname2="duster")
-    # (flat cylinder on the board gets several contact points: MuJoCo's multi-CCD is on by default)
+        spec.add_exclude(bodyname1=f"{side}_finger", bodyname2=tool)
     return spec.compile()
 
 
@@ -147,8 +164,13 @@ def width_to_ctrl(width):
     return np.clip(width / 2 / _FINGER_MAX, 0, 1) * 255
 
 
+def grip_width_for(tool):
+    """Closed gripper width on the tool (m)."""
+    return C.PEN_GRIP_WIDTH if tool == "pen" else C.GRIP_WIDTH
+
+
 def init_data(model, data, q_arm, grip_width=C.GRIP_WIDTH):
-    """Arm at q_arm, fingers closed on the duster handle."""
+    """Arm at q_arm, fingers closed on the tool (default: the duster handle)."""
     data.qpos[:7] = q_arm
     data.qpos[FINGER_QPOS] = grip_width / 2
     data.ctrl[GRIPPER_CTRL] = width_to_ctrl(grip_width)
@@ -156,11 +178,12 @@ def init_data(model, data, q_arm, grip_width=C.GRIP_WIDTH):
 
 
 class MuJoCoRobot(RobotInterface):
-    def __init__(self, board: Board, q0=C.Q_START):
+    def __init__(self, board: Board, q0=C.Q_START, tool="duster"):
         self.board = board
-        self.model = build_model(board)
+        self.tool = tool
+        self.model = build_model(board, tool)
         self.data = mujoco.MjData(self.model)
-        init_data(self.model, self.data, q0)
+        init_data(self.model, self.data, q0, grip_width_for(tool))
 
         self._tcp = self.model.site("tcp").id
         self._pad = self.model.geom("pad").id

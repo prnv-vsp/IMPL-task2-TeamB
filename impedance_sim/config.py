@@ -54,6 +54,21 @@ GRIP_WIDTH = 0.0094                      # m
 GRIP_FORCE = 40.0                        # N, Franka Hand continuous force is up to 70 N
 GRIP_EPSILON = 0.004                     # m, accepted width error (3D-print tolerance)
 
+# --- Pen with its printed cap (Yash's pen_with_attachment.stl), SIM ONLY for now:
+# the real-robot scripts still assume the duster. STL frame: axis z, tip at -107 mm,
+# 28 mm cap from 0 to 52 mm, its hexagonal end (z 47..52 mm) towards the hand.
+# Datum: the hexagonal face rests against the attachments' lip (the extrusion that
+# stops the pen going further into the hand; it reaches 8.2 mm from the pen axis, the
+# cap is 12..14 mm), the same stop as the duster handle.
+PEN_CAP_END_FROM_FLANGE = DUSTER_HANDLE_END_FROM_FLANGE   # 0.0944, lip's lower face, hand z
+PEN_CAP_TOP_IN_STL = 0.052               # m, hexagonal face in the STL frame
+PEN_LENGTH = 0.159                       # hexagonal face -> tip (pen_with_attachment.stl)
+PEN_TIP_BELOW_TCP = PEN_CAP_END_FROM_FLANGE + PEN_LENGTH - HAND_TCP_FROM_FLANGE
+#                 = 0.150 from CAD.   MEASURE on the real tool
+PEN_MASS = 0.02                          # MEASURE (kg)
+PEN_TIP_RADIUS = 0.004                   # rounded tip in the STL; the sim's contact sphere
+PEN_GRIP_WIDTH = 0.0106                  # m, 28 mm cap in the V: 5.3 mm per finger (Yash's URDF)
+
 # RealSense D435 + Franka's printed mount on the hand (Yash's setup, +x screw hole).
 # Desk's "Franka Hand" end effector does NOT include them -> added to set_load.
 CAMERA_ON_HAND = True

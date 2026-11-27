@@ -9,7 +9,7 @@ the real FR3 where that matters for our code:
   * zero_jacobian is for that EE point, returned as a (6, 7) array
   * O_F_ext_hat_K = external force on the tool (here: exact contact force)
   * readOnce() returns (state, Duration(1 ms))
-Set FAKE_FRANKA_VIEW=1 to watch it in the MuJoCo viewer.
+Set FAKE_FRANKA_VIEW=1 to watch it in the MuJoCo viewer, FAKE_FRANKA_TOOL=pen for the pen.
 """
 import os
 import sys
@@ -22,7 +22,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import config as C                      # noqa: E402
 from board import Board                 # noqa: E402
-from sim_robot import FINGER_QPOS, build_model, init_data, width_to_ctrl   # noqa: E402
+from sim_robot import FINGER_QPOS, build_model, grip_width_for, init_data, width_to_ctrl   # noqa: E402
 
 FAKE = True
 # Pad ~20 cm above the middle of the sim board, tool pointing down.
@@ -57,11 +57,13 @@ class _World:
     """One MuJoCo world shared by Robot and Model."""
     def __init__(self):
         board = Board.load(os.environ.get("FAKE_FRANKA_BOARD", C.SIM_BOARD_YAML))
-        self.m = build_model(board)
+        tool = os.environ.get("FAKE_FRANKA_TOOL", "duster")          # or "pen"
+        self.m = build_model(board, tool)
         self.d = mujoco.MjData(self.m)
         # Start like a user would leave it: guided by hand to ~20 cm above the board.
         q0 = os.environ.get("FAKE_FRANKA_Q")
-        init_data(self.m, self.d, [float(v) for v in q0.split(",")] if q0 else Q_ABOVE_BOARD)
+        init_data(self.m, self.d, [float(v) for v in q0.split(",")] if q0 else Q_ABOVE_BOARD,
+                  grip_width_for(tool))
         self.board = board
         self.hand_tcp = self.m.site("hand_tcp").id
         self.pad = self.m.geom("pad").id
