@@ -1,0 +1,128 @@
+marker_centres_base:
+  0:
+  - 0.15
+  - -0.55
+  - -0.01
+  1:
+  - 0.6
+  - -0.55
+  - -0.01
+  2:
+  - 0.6
+  - -0.25
+  - -0.01
+  3:
+  - 0.15
+  - -0.25
+  - -0.01
+plane_normal_form:
+  n:
+  - 0.0
+  - 0.0
+  - 1.0
+  d: 0.01
+  equation: n . p + d = 0
+  method: 'simulation: Yash''s sim marker layout (exact, no measurement)'
+plane:
+  a: -0.0
+  b: -0.0
+  c: -0.01
+  equation: z = a*x + b*y + c
+residuals_mm:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+T_base_drawing:
+- - 1.0
+  - 0.0
+  - 0.0
+  - 0.15
+- - 0.0
+  - 1.0
+  - 0.0
+  - -0.55
+- - 0.0
+  - 0.0
+  - 1.0
+  - -0.01
+- - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+method: 'simulation: Yash''s sim marker layout (exact, no measurement)'
+stamp: '2026-11-23 13:13:36'
+# Yash's format (calibration_sim.py / calibration_real.py), for tcp_calibration.py
+board:
+  frame: robot base, metres
+  corners:
+    0:
+    - 0.15
+    - -0.55
+    - -0.01
+    1:
+    - 0.6
+    - -0.55
+    - -0.01
+    2:
+    - 0.6
+    - -0.25
+    - -0.01
+    3:
+    - 0.15
+    - -0.25
+    - -0.01
+  edges:
+  - from: 0
+    to: 1
+    length: 0.45
+    vector:
+    - 0.45
+    - 0.0
+    - 0.0
+    direction:
+    - 1.0
+    - 0.0
+    - 0.0
+  - from: 1
+    to: 2
+    length: 0.3
+    vector:
+    - 0.0
+    - 0.3
+    - 0.0
+    direction:
+    - 0.0
+    - 1.0
+    - 0.0
+  - from: 2
+    to: 3
+    length: 0.45
+    vector:
+    - -0.45
+    - 0.0
+    - 0.0
+    direction:
+    - -1.0
+    - 0.0
+    - 0.0
+  - from: 3
+    to: 0
+    length: 0.3
+    vector:
+    - 0.0
+    - -0.3
+    - 0.0
+    direction:
+    - 0.0
+    - -1.0
+    - 0.0
+  normal:
+  - 0.0
+  - 0.0
+  - 1.0
+  note: same board in Yash's calibration format (tcp_calibration.py reads this section)
+# Home pose for occ_map.py (calibration_real.py saves the same key on the real robot): the wrist
+# camera 0.66 m above the board, 40 mm towards +y, image turned so the pen in the gripper stays
+# below the board in the picture (found in the sim, calibration_sim.Robot.look_at_ik).
+master_view_joints: [-0.3769, -0.2338, -0.2943, -1.6116, -0.0687, 1.3876, 1.68]
