@@ -122,3 +122,7 @@ board:
   - 0.0
   - 1.0
   note: same board in Yash's calibration format (tcp_calibration.py reads this section)
+# Home pose for occ_map.py (calibration_real.py saves the same key on the real robot): the wrist
+# camera 0.66 m above the board, 40 mm towards +y, image turned so the pen in the gripper stays
+# below the board in the picture (found in the sim, calibration_sim.Robot.look_at_ik).
+master_view_joints: [-0.3769, -0.2338, -0.2943, -1.6116, -0.0687, 1.3876, 1.68]

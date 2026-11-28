@@ -98,8 +98,11 @@ class _MotionControl:
             R_err = self.T_d[:3, :3] @ T[:3, :3].T
             e_rot = 0.5 * np.array([R_err[2, 1] - R_err[1, 2], R_err[0, 2] - R_err[2, 0], R_err[1, 0] - R_err[0, 1]])
             err = np.r_[self.T_d[:3, 3] - T[:3, 3], e_rot]
+            # libfranka: the stiffness is per axis of the stiffness frame K (here = the end effector)
+            R6 = np.kron(np.eye(2), T[:3, :3])
             K = np.asarray(self.r.K_cart, float)
-            wrench = K * err + 2 * np.sqrt(K) * (v - J @ dq)          # spring to the target + damping
+            Kb, Db = R6 @ np.diag(K) @ R6.T, R6 @ np.diag(2 * np.sqrt(K)) @ R6.T
+            wrench = Kb @ err + Db @ (v - J @ dq)                    # spring to the target + damping
             N = np.eye(7) - J.T @ np.linalg.pinv(J).T
             tau = J.T @ wrench + N @ (10.0 * (self.q_ns - q) - 2 * np.sqrt(10.0) * dq) + self.w.coriolis()
         tau = self.tau_prev + np.clip(tau - self.tau_prev, -C.DTAU_MAX, C.DTAU_MAX)    # FR3 torque-rate limit
