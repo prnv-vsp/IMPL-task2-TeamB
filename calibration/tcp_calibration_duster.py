@@ -56,6 +56,7 @@ def main():
     ap.add_argument('--joint-speed', type=float, default=0.15, help='fastest joint for the moves between points [rad/s]')
     ap.add_argument('--camera-side', type=int, choices=(1, -1), default=1)
     ap.add_argument('--out', default=os.path.join(cal.PROJECT, 'duster_calibration.yaml'))
+    ap.add_argument('--yes', action='store_true', help='MuJoCo fake only: do not ask before moving')
     ap.add_argument('--ip', default='172.16.0.2')
     args = ap.parse_args()
     if not 0.001 <= args.speed <= 0.02:
@@ -78,7 +79,9 @@ def main():
     print(f'Nominal pad offset {args.pad_offset*1e3:.1f} mm below the hand TCP. Descent from '
           f'{tc.APPROACH*1e3:.0f} mm above the camera plane at {args.speed*1e3:.1f} mm/s. Contact = first point above '
           f'{args.contact_force:.1f} N; stop above {args.stop_force:.1f} N or {tc.OVERTRAVEL*1e3:.0f} mm past the plane.')
-    if input('Duster held in the gripper, area clear, hand on the stop. Start? The arm will move. [y/N] '
+    if args.yes and args.ip != 'fake':
+        sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
+    if not args.yes and input('Duster held in the gripper, area clear, hand on the stop. Start? The arm will move. [y/N] '
              ).strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
 

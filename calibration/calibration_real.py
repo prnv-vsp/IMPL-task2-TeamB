@@ -193,13 +193,25 @@ def main():
     ap.add_argument('--frames', type=int, default=FRAMES, help='images averaged per calibration')
     ap.add_argument('--camera-side', type=int, choices=(1, -1), default=1, help='hand screw hole the mount is on')
     ap.add_argument('--out', default=os.path.join(cal.PROJECT, 'board_calibration.yaml'))
+    ap.add_argument('--once', action='store_true', help='no window: calibrate from where the arm is now and exit')
     args = ap.parse_args()
     if not 0.02 < args.marker_size < 0.30:
         sys.exit('--marker-size is in metres (e.g. 0.050 for 50 mm)')
 
     robot = cal.Robot(camera_side=args.camera_side)
     arm = Arm(args)
-    cam = Camera()
+    if args.ip == 'fake':                       # MuJoCo fake pylibfranka: its wrist camera, no window
+        import occ_map
+        cam, args.once = occ_map.SimD435(arm.robot.w), True
+    else:
+        cam = Camera()
+    if args.once:
+        try:
+            frames = [(*cam.read(), *arm.read()) for _ in range(args.frames)]
+            status = calibrate(args, robot, cam, arm, frames)
+        finally:
+            cam.stop()
+        sys.exit(0 if status.startswith('saved') else status)
     clicked = []
     cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)
     cv2.setMouseCallback(WINDOW, lambda ev, *_: clicked.append(1) if ev == cv2.EVENT_LBUTTONDOWN else None)

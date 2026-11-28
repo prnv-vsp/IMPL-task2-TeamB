@@ -252,6 +252,7 @@ class FrankaArm:
     def __init__(self, args, model):
         import pylibfranka as fr
         self.fr, self.model = fr, model
+        self.monitors = []                                       # callables(state), every 1 kHz tick
         rt = fr.RealtimeConfig.kEnforce if 'PREEMPT_RT' in os.uname().version else fr.RealtimeConfig.kIgnore
         if rt == fr.RealtimeConfig.kIgnore:
             print('WARNING: no real-time kernel. The 1 kHz loop may break off with a communication error; '
@@ -282,6 +283,8 @@ class FrankaArm:
             while True:
                 state, dur = ctrl.readOnce()
                 t += dur.to_sec()
+                for watch in self.monitors:                       # e.g. force_display.ForceDisplay
+                    watch(state)
                 cmd = step(state, t)
                 ctrl.writeOnce(cmd)
                 if cmd.motion_finished:
@@ -425,8 +428,8 @@ def main():
         sys.exit('need 0.2 <= --contact-force < --stop-force <= 10 N')
     if not args.stop_force + 2.0 <= args.reflex_force <= 30.0:
         sys.exit('--reflex-force must be at least 2 N above --stop-force and at most 30 N')
-    if not args.sim:
-        args.yes = False                                   # always ask on the real robot
+    if not args.sim and args.ip != 'fake':
+        args.yes = False                                   # always ask on the real robot (not the ROS sim or the MuJoCo fake)
 
     corners, n, d = load_board(args.board)
     targets = touch_targets(corners)

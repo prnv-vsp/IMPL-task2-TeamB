@@ -6,3 +6,13 @@ __pycache__/
 board_calibration.yaml
 markers/
 meshes/tools/finger_no_pad.dae
+tcp_calibration.yaml
+duster_calibration.yaml
+occ_map*.yaml
+occ_map*.png
+station_state.yaml
+erase_plan.yaml
+erase_plan.png
+
+# results/ keeps the files of recorded runs (they share the names ignored above)
+!results/**
