@@ -76,8 +76,19 @@ class DarkInkDetector:
 class BoxGridCompressor:
     """Bounding box of the ink -> whole eraser cells around it -> 1 where a cell holds ink."""
 
-    def __init__(self, margin_mm: float = 5.0, min_pixels: int = 1, cell_mm: float | None = None):
+    def __init__(self, margin_mm: float = 5.0, min_pixels: int = 1, cell_mm: float | None = None,
+                 pad_mm: float = 0.0):
         self.margin_mm, self.min_pixels, self.fixed_cell_mm = margin_mm, min_pixels, cell_mm
+        self.pad_mm = pad_mm          # grow the ink by this much before the grid: ink at a cell edge also marks
+                                      # the neighbour cell (Erase mode: "Pad the ink")
+
+    def padded(self, board_mask: np.ndarray, px_per_mm: float) -> np.ndarray:
+        """The ink mask grown by pad_mm (a disc), or as it is."""
+        r = int(round(self.pad_mm * px_per_mm))
+        if r <= 0 or not board_mask.any():
+            return board_mask
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+        return cv2.dilate(board_mask.astype(np.uint8), k).astype(bool)
 
     def cell_size(self, eraser_width_mm: float) -> float:
         return self.fixed_cell_mm or eraser_width_mm - 2 * self.margin_mm
@@ -86,6 +97,7 @@ class BoxGridCompressor:
         cell = self.cell_size(eraser_width_mm)
         if cell <= 0:
             raise ValueError(f"Eraser {eraser_width_mm} mm is too narrow for a {self.margin_mm} mm margin.")
+        board_mask = self.padded(board_mask, px_per_mm)
         bbox = ink_bbox_mm(board_mask, px_per_mm)
         if bbox is None:
             return InkGrid(np.zeros((0, 0), bool), cell, (0.0, 0.0))

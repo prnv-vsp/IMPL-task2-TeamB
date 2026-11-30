@@ -24,7 +24,7 @@ def _look(ss, store="erase_before"):
         if frame is None:
             raise pipeline.PipelineError("The camera returned no image.")
         result = pipeline.analyse(frame, board, services.detector(ss.get("detector_name", "fake")),
-                                  services.compressor(ss.get("compressor_name", "fake")),
+                                  _compressor(ss),
                                   float(ss.eraser_mm), float(ss.px_per_mm))
     except (pipeline.PipelineError, services.NotAvailable) as exc:
         ss.msg = ("error", str(exc))
@@ -32,6 +32,13 @@ def _look(ss, store="erase_before"):
     ss[store] = result
     state.log(ss, f"Looked at the board: {result.cells} cells with ink, {result.ink_fraction:.1%} of the board")
     return result
+
+
+def _compressor(ss):
+    c = services.compressor(ss.get("compressor_name", "fake"))
+    if hasattr(c, "pad_mm"):                               # Erase mode: "Pad the ink"
+        c.pad_mm = float(ss.erase_pad_mm) if ss.get("erase_pad", True) else 0.0
+    return c
 
 
 def _look_and_plan(ss):
@@ -172,6 +179,11 @@ def _sidebar(st):
         st.toggle("Back to the home pose afterwards", key="erase_home_after",
                   help="After a finished erase run on the robot, the arm goes back to the home pose (Robot mode -> "
                        "Home pose), where the camera sees the board for the check photo.")
+        c1, c2 = st.columns([1.2, 1], vertical_alignment="bottom")
+        c1.checkbox("Pad the ink", key="erase_pad",
+                    help="Grow the ink found by a small margin before the cells are made: ink at the edge of a cell "
+                         "also marks the cell next to it, so the eraser goes over it too. Applies at the next look.")
+        c2.number_input("Padding (mm)", 1.0, 20.0, step=1.0, key="erase_pad_mm", disabled=not ss.get("erase_pad", True))
         st.number_input("Rounds at most", 1, 10, step=1, key="max_rounds",
                         help="How often Erase the rest is offered before giving up.")
         st.toggle("Live camera", key="live_cam")
