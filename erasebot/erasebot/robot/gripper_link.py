@@ -2,8 +2,9 @@
 
 A grasp tells the gripper which object width to expect (width +- epsilon). If the fingers stop at another width the
 gripper reports the grasp as FAILED and lets go of the force: the fingers open a little. So the width is per tool:
-  * eraser: 4.4 mm +- 4 mm (Pranav's nominal 9.4 mm was too wide for the real adapter: the grasp "failed" and the
-    fingers opened a little after the first jolt; 5 mm less, tested by Timo), unless a measured width is saved;
+  * eraser: 13.7 mm +- 4 mm, measured on the FR3 (2026-11-30: the fingers stop at 13.7 mm on the real adapter;
+    Pranav's nominal 9.4 mm, and 4.4 mm tried after it, made every grasp "fail" and the fingers let go a little),
+    unless a measured width is saved;
   * pen: measured. Until it is known, "grasp any" closes on whatever is there (0..80 mm), holds with the full force and
     saves the measured width (config/gripper.json); later grasps expect that width +- 3 mm.
 "Measure" saves the measured width for either tool; a saved width is then expected +- 3 mm.
@@ -20,7 +21,7 @@ OPEN_WIDTH = 0.040          # m, enough to put the handle in
 SPEED = 0.02                # m/s
 ANY_OUTER = 0.080           # m: "grasp any" accepts every width from 0 to the full opening
 EPSILON = 0.003             # m, accepted error around a measured tool width
-ERASER_WIDTH = 0.0044       # m, eraser grasp width without a measurement: Pranav's GRIP_WIDTH (9.4 mm) - 5 mm
+ERASER_WIDTH = 0.0137       # m, eraser grasp width without a measurement: measured on the FR3 (13.7 mm)
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "gripper.json"
 
 
