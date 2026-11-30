@@ -113,18 +113,27 @@ def in_air_force(s, F):
 
 
 def find_contact(s, F, f_contact, confirm=CONFIRM):
-    """Travel s of the first sample where the force (in-air value removed) goes above
-    f_contact AND stays there: the median of it and the next `confirm` samples is above
-    f_contact too. A lone noise spike in the air fails that; a bounce after the contact
-    (force dropping to 0 for a sample) does not move the contact point.
-    Interpolated between that sample and the one before. Returns (s_contact, index) or None."""
-    for i in np.nonzero(F > f_contact)[0]:
-        if np.median(F[i:i + confirm + 1]) > f_contact:
-            if i == 0:
-                return s[0], 0                  # already pressing when the descent started
-            s0, s1, f0, f1 = s[i - 1], s[i], F[i - 1], F[i]
-            return (s0 + (f_contact - f0) / (f1 - f0) * (s1 - s0) if f1 != f0 else s1), int(i)
-    return None
+    """Travel s where the FINAL force rise starts (in-air value removed): the last sample at or below f_contact
+    before the force climbs to the stop, interpolated to f_contact. A force that starts high and settles at the
+    start of the descent (the arm's estimate after a move) is not a contact; a bounce of up to `confirm` samples
+    is smoothed out by a running median. Returns (s_contact, index), (s[0], 0) when it pressed from the start,
+    or None when the descent did not end above f_contact."""
+    s, F = np.asarray(s, float), np.asarray(F, float)
+    if len(F) == 0:
+        return None
+    k = 2 * (confirm // 2) + 1
+    Fm = (np.median(np.lib.stride_tricks.sliding_window_view(np.pad(F, k // 2, mode='edge'), k), axis=1)
+          if len(F) >= k else F)
+    if Fm[-1] <= f_contact:
+        return None
+    below = np.nonzero(Fm <= f_contact)[0]
+    if len(below) == 0:
+        return s[0], 0                          # already pressing when the descent started
+    i = int(below[-1]) + 1
+    s0, s1, f0, f1 = s[i - 1], s[i], F[i - 1], F[i]
+    if f1 != f0 and f0 <= f_contact < f1:
+        return s0 + (f_contact - f0) / (f1 - f0) * (s1 - s0), i
+    return s1, i
 
 
 class Model:

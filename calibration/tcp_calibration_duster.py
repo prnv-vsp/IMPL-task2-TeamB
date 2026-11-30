@@ -57,6 +57,9 @@ def main():
     ap.add_argument('--start-above', type=float, default=0.10,
                     help='start each descent this far above the camera plane [m]; it then goes down until it '
                          'feels the board, so the camera plane height and the pad length need not be right')
+    ap.add_argument('--near', type=float, default=0.015,
+                    help='after the first contact, the other descents start this far above the height it found '
+                         'and may go this far past it [m]')
     ap.add_argument('--max-below', type=float, default=0.06,
                     help='give up this far below the camera plane without contact [m]')
     ap.add_argument('--plane-shift', type=float, default=0.0,
@@ -77,6 +80,8 @@ def main():
     if args.yes and args.ip != 'fake':
         sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
 
+    if not 0.005 <= args.near <= 0.05:
+        sys.exit('--near is in metres, between 0.005 and 0.05')
     if not 0.03 <= args.start_above <= 0.20 or not 0.0 <= args.max_below <= 0.10:
         sys.exit('need 0.03 <= --start-above <= 0.20 m and 0 <= --max-below <= 0.10 m')
     tc.APPROACH, tc.OVERTRAVEL = args.start_above, args.max_below   # descent: start high, stop on the force
@@ -106,26 +111,37 @@ def main():
              ).strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
 
+    h_board = None                                                   # board height found by the first contact
     for name, p, q_up, q_app, line in plan:
+        s_max = tc.APPROACH + tc.OVERTRAVEL
+        if h_board is not None:                                      # start --near above the board, not 100 mm
+            h0 = h_board + args.near
+            if -tc.OVERTRAVEL <= h0 - 2 * args.near and h0 <= tc.APPROACH:   # inside the range checked above
+                q_near = model.ik(p + n * h0, -n, q_app)
+                if q_near is not None:
+                    q_app, s_max = q_near, 2 * args.near
         print(f'  {name}: moving above it ...', flush=True)
         arm.move_joints(q_up, args.joint_speed)
         arm.move_joints(q_app, args.joint_speed / 3)
-        print(f'  {name}: descending ...', flush=True)
+        print(f'  {name}: descending {s_max*1e3:.0f} mm at most ...', flush=True)
         pad0 = model.tip_pose(arm.q()).translation                  # nominal pad centre
-        s, F = arm.descend(line, n, args.speed, args.stop_force, tc.APPROACH + tc.OVERTRAVEL, lambda *_: None)
+        s, F = arm.descend(line, n, args.speed, args.stop_force, s_max, lambda *_: None)
         base = tc.in_air_force(s, F)
         hit = tc.find_contact(s, F - base, args.contact_force)
         arm.move_joints(q_app, args.joint_speed / 3)                 # back up first, then judge
         f_peak = float(np.max(F - base))
         if hit is None or f_peak <= args.stop_force:                 # did not stop on force
             arm.move_joints(q_up, args.joint_speed / 3)
-            sys.exit(f'{name}: no contact down to {tc.OVERTRAVEL*1e3:.0f} mm below the camera plane. '
-                     'Is the duster in the gripper? Board even lower: raise --max-below.')
+            sys.exit(f'{name}: no contact within {s_max*1e3:.0f} mm of descent. Is the duster in the gripper? '
+                     'Board lower than expected: raise --max-below (first point) or --near (the others).')
         c = pad0 - n * hit[0]
         contacts.append(c)
         log.append((name, c, base, f_peak))
         if hit[1] == 0:
-            sys.exit(f'{name}: already pressing at the start of the descent: raise --start-above')
+            sys.exit(f'{name}: already pressing at the start of the descent: raise --start-above (first point) '
+                     'or --near (the others; the board is tilted more than the camera says)')
+        if h_board is None:
+            h_board = float(n @ c + d)
         print(f'  {name:9s} contact at {np.round(c, 4).tolist()}  ({(n @ c + d)*1e3:+.2f} mm from the camera plane; '
               f'peak {f_peak:.1f} N; in-air force {base:.2f} N)')
         arm.move_joints(q_up, args.joint_speed / 3)
