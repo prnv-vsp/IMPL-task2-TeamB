@@ -406,6 +406,55 @@ def make_markers(targets, contacts, plane=None, text=None):
 
 
 # ----------------------------------------------------------------------------- main
+SIGMA_MIN = 0.10                # smallest singular value of the pad Jacobian (FR3 over the board: ~0.13-0.21)
+LIMIT_MARGIN = np.radians(15)   # every joint at least this far from its limit
+
+
+def margins(model, q):
+    """(smallest singular value of the 6x7 pad Jacobian, smallest joint-limit distance [rad], that joint 1..7)."""
+    J = pin.computeFrameJacobian(model.r.model, model.r.data, model.r.full_q(q), model.tip,
+                                 pin.LOCAL_WORLD_ALIGNED)[:, model.r.arm_idx]
+    lim = np.minimum(q - model.r.lo, model.r.hi - q)
+    return float(np.linalg.svd(J, compute_uv=False)[-1]), float(np.min(lim)), int(np.argmin(lim)) + 1
+
+
+def _poses(model, p, n, seed, step=0.005):
+    """Joint angles above p, at the descent start and every `step` down the descent, or None (no IK)."""
+    q_up = model.ik(p + n * TRAVEL, -n, seed)
+    qs = [q_up]
+    for h in np.arange(APPROACH, -OVERTRAVEL - 1e-9, -step):
+        if qs[-1] is None:
+            return None
+        qs.append(model.ik(p + n * h, -n, qs[-1]))
+    return None if qs[-1] is None else qs
+
+
+def avoid_singular(model, targets, n, q_start):
+    """Check every pose of every touch (above it, the whole descent) for singularities (SIGMA_MIN) and joint
+    limits (LIMIT_MARGIN). A point that fails is moved towards the centre in 10 % steps until it is clear."""
+    c, seed, out = targets[0][1], q_start, []
+    for name, p in targets:
+        for frac in np.arange(0.0, 0.91, 0.1):
+            pp = p + frac * (c - p)
+            qs = _poses(model, pp, n, seed)
+            if qs is None:
+                continue
+            m = [margins(model, q) for q in qs]
+            sig = min(x[0] for x in m)
+            lim, joint = min((x[1], x[2]) for x in m)
+            if sig >= SIGMA_MIN and lim >= LIMIT_MARGIN:
+                break
+        else:
+            sys.exit(f'{name}: no pose clear of singularities / joint limits between it and the centre')
+        if frac > 0:
+            name = f'{name} (moved {frac * 100:.0f} % to the centre: singularity/limit)'
+        print(f'  {name}: Jacobian min singular value {sig:.3f} (>= {SIGMA_MIN}), closest joint limit: joint {joint} '
+              f'{np.degrees(lim):.0f} deg away (>= {np.degrees(LIMIT_MARGIN):.0f})')
+        out.append((name, pp))
+        seed = qs[0]
+    return out
+
+
 def plan_touches(model, targets, n, q_start):
     """IK for every pose (travel, approach, descent line) and board collision checks."""
     seed, plan = q_start, []
