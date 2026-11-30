@@ -17,7 +17,7 @@ Result: the plane the pad face really meets, for the NOMINAL pad offset. An offs
 a file that both formats read:
   * Yash's   (board corners / edges / normal, plane_normal_form)
   * Pranav's (T_base_drawing, marker_centres_base) -> impedance_sim run_real.py / run_sim.py --calib
-The pad-offset estimate (nominal + centre contact's distance to the camera plane) is only as good
+The pad-offset estimate (nominal + the mean contact's distance to the camera plane) is only as good
 as the camera plane's height; wiping does not need it.
 
 The robot model (IK, board-collision check of the moves in the air) stands in for the duster
@@ -66,6 +66,9 @@ def main():
     if not args.stop_force + 2.0 <= args.reflex_force <= 30.0:
         sys.exit('--reflex-force must be at least 2 N above --stop-force and at most 30 N')
 
+    if args.yes and args.ip != 'fake':
+        sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
+
     corners, n, d = tc.load_board(args.board)
     targets = tc.touch_targets(corners)
     model = tc.Model(args.pad_offset, args.camera_side)
@@ -79,8 +82,6 @@ def main():
     print(f'Nominal pad offset {args.pad_offset*1e3:.1f} mm below the hand TCP. Descent from '
           f'{tc.APPROACH*1e3:.0f} mm above the camera plane at {args.speed*1e3:.1f} mm/s. Contact = first point above '
           f'{args.contact_force:.1f} N; stop above {args.stop_force:.1f} N or {tc.OVERTRAVEL*1e3:.0f} mm past the plane.')
-    if args.yes and args.ip != 'fake':
-        sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
     if not args.yes and input('Duster held in the gripper, area clear, hand on the stop. Start? The arm will move. [y/N] '
              ).strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
@@ -109,7 +110,7 @@ def main():
     nt, dt = tc.fit_plane(C, n)
     res = C @ nt + dt
     tilt = np.degrees(np.arccos(np.clip(nt @ n, -1, 1)))
-    off_est = args.pad_offset + (n @ C[0] + d)
+    off_est = args.pad_offset + float(np.mean(C @ n + d))
     corners_t = corners - np.outer(corners @ nt + dt, nt)
     edges = cal.board_edges(corners_t)
     T_draw, _ = cal.drawing_frame(corners_t, nt, dt)
@@ -119,7 +120,7 @@ def main():
     print(f'  {nt[0]:+.6f} x {nt[1]:+.6f} y {nt[2]:+.6f} z {dt:+.6f} = 0')
     print(f'  RMS residual of the 5 contacts: {np.sqrt(np.mean(res**2))*1e3:.2f} mm, '
           f'angle to the camera plane: {tilt:.3f} deg, offset at the centre: {(n @ C[0] + d)*1e3:+.2f} mm')
-    print(f'Pad offset estimate: {off_est*1e3:.1f} mm (only as good as the camera plane height; wiping does not need it)')
+    print(f'Pad offset estimate: {off_est*1e3:.1f} mm (mean of the 5 contacts; only as good as the camera plane height; wiping does not need it)')
     for i, p in zip(cal.MARKER_IDS, corners_t):
         print(f'  P{i} = [{p[0]:+.4f}, {p[1]:+.4f}, {p[2]:+.4f}]')
 
