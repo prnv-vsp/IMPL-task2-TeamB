@@ -235,5 +235,21 @@ class EraserForceLimitTests(unittest.TestCase):
         self.assertGreater(lim.z_max, 0.007)                     # 11 mm too deep - 3.3 mm for 10 N = 7.7 mm
 
 
+    def test_board_lower_than_the_plane_the_pad_is_pressed_to_the_force(self):
+        """As on the FR3 (2026-11-30, 0.3 N mean): the planned depth barely reaches the board. The force control
+        presses deeper until the set force."""
+        reason, f, P, lim = self.erase(10.0, surface=lambda x: -0.003)        # board 3 mm below the plane
+        self.assertEqual(reason, "done")
+        self.assertGreater(lim.wipe_force_mean, 7.0)
+        self.assertLess(f.max(), 13.0)
+        self.assertLess(lim.z_min, -0.004)                                     # pressed deeper than planned
+        self.assertGreater(lim.z_min, -0.0101)                                 # at most 10 mm
+
+    def test_no_board_at_all_presses_at_most_10mm_deeper(self):
+        reason, f, P, lim = self.erase(10.0, surface=lambda x: -0.5)
+        self.assertEqual(reason, "done")
+        self.assertGreater(lim.z_min, -0.0101)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,47 +20,67 @@ BASELINE_S = 0.3           # s: the force over the first 0.3 s (arm in the air) 
 
 
 class ContactForceLimiter:
-    """Position control does not regulate the force: the tool goes a fixed depth below the calibrated plane and the
-    force is whatever that depth costs (eraser, no spring: ~3 N per mm). Where the board is higher than the plane
-    (5 touch points, a board that bends, a tissue on the pad) the force runs up. This lifts the commanded pose along
-    the board normal near the board, so the force stays at about `limit` (it never pushes deeper than planned):
-        plan below air_h (landing, creeping, pressing, moving between strokes):
-              target lift  dz_ref/dt = gain * (f - limit), at most max_rate, z_ref in [0, max_up]
-        plan above air_h (well clear of the board): the in-air force is learnt (the zero of f), z_ref relaxes to 0
-    The lift z follows z_ref through a critically damped 2nd-order filter (omega): velocity and acceleration stay
-    continuous (jerk <~ omega^2 * max_rate) and z never overshoots z_ref (never below 0 = deeper than planned).
-    f = the arm's force estimate along the normal, low-pass filtered, minus the in-air value learnt up there.
-    air_h is well above the board on purpose: a first version learnt the zero down to 3 mm above the plane and,
-    with the board higher than the plane, took the contact force for the zero (it never lifted)."""
+    """Force control for the eraser in position control. The plan puts the tool a fixed depth below the calibrated
+    plane; the force is whatever that depth costs (eraser: stiff, a tissue: soft), so a plane a little off gives far
+    too much force or almost none (0.3 N measured on the FR3). This moves the commanded pose along the board normal
+    by z so the force while wiping is `target` (z > 0: lifted, z < 0: pressed deeper than planned):
+        wiping (plan below the surface):   dz_ref/dt = gain * (f - target), deeper at most down_rate, z_ref >= -max_down
+        near the board (plan 0..air_h above it, landing / moving between strokes): only lifting (z_ref >= 0); a
+            z_ref below 0 from the stroke before comes back to 0
+        well clear (plan above air_h): the in-air force is learnt (the zero of f), z_ref relaxes to 0
+    The offset z follows z_ref through a critically damped 2nd-order filter (omega): velocity and acceleration stay
+    continuous (jerk <~ omega^2 * max_rate) and z never overshoots z_ref.
+    f = the arm's force estimate along the normal, low-pass filtered, minus the in-air value learnt up there
+    (air_h well above the board: a first version learnt the zero 3 mm above the plane and took a contact for it)."""
 
-    def __init__(self, height, normal, limit, gain=0.004, max_rate=0.040, omega=50.0, max_up=0.015,
-                 air_h=0.020, tau_air=0.3, f_tau=0.02):
-        self.height, self.n, self.limit = height, np.asarray(normal, float), float(limit)
-        self.gain, self.max_rate, self.omega, self.max_up = gain, max_rate, omega, max_up
-        self.air_h, self.tau_air, self.f_tau = air_h, tau_air, f_tau
+    def __init__(self, height, normal, target, gain=0.004, max_rate=0.040, down_rate=0.005, omega=50.0,
+                 max_up=0.015, max_down=0.010, air_h=0.020, tau_air=0.3, f_tau=0.02):
+        self.height, self.n, self.target = height, np.asarray(normal, float), float(target)
+        self.gain, self.max_rate, self.down_rate, self.omega = gain, max_rate, down_rate, omega
+        self.max_up, self.max_down, self.air_h, self.tau_air, self.f_tau = max_up, max_down, air_h, tau_air, f_tau
         self.z_ref = self.z = self.v = 0.0
         self.f_filt = self.f_air = None
         self.f = 0.0                                        # force above the in-air value (N)
-        self.z_max = 0.0
+        self.z_max = self.z_min = 0.0
+        self._wipe_f, self._wipe_n = 0.0, 0
+
+    @property
+    def limit(self):                                        # (older name)
+        return self.target
+
+    @property
+    def wipe_force_mean(self) -> float:
+        """Mean force while wiping (plan below the surface), N."""
+        return self._wipe_f / self._wipe_n if self._wipe_n else 0.0
 
     def __call__(self, pos_cmd, f_n, dt):
         a = min(dt / self.f_tau, 1.0)
         self.f_filt = f_n if self.f_filt is None else self.f_filt + a * (f_n - self.f_filt)
         h = self.height(pos_cmd)
+        lo = 0.0
         if h > self.air_h:                                  # well clear: learn the zero, come back to the plan
             b = min(dt / 0.2, 1.0)
             self.f_air = self.f_filt if self.f_air is None else self.f_air + b * (self.f_filt - self.f_air)
             rate = -self.z_ref / self.tau_air
-        else:                                               # near the board: limit the force
+            lo = min(self.z_ref, 0.0)
+        else:
             self.f = self.f_filt - (self.f_air if self.f_air is not None else self.f_filt)
-            rate = self.gain * (self.f - self.limit)
+            rate = self.gain * (self.f - self.target)
+            if h < 0.0:                                     # wiping: regulate both ways
+                rate = max(rate, -self.down_rate)
+                lo = -self.max_down
+                self._wipe_f += self.f
+                self._wipe_n += 1
+            elif self.z_ref < 0.0:                          # near the board, not wiping: back up to the plan
+                rate = max(rate, -self.z_ref / self.tau_air)
+                lo = self.z_ref
         rate = float(np.clip(rate, -self.max_rate, self.max_rate))
-        self.z_ref = float(np.clip(self.z_ref + rate * dt, 0.0, self.max_up))
+        self.z_ref = float(np.clip(self.z_ref + rate * dt, lo, self.max_up))
         w = self.omega
         acc = w * w * (self.z_ref - self.z) - 2.0 * w * self.v
         self.v += acc * dt
         self.z += self.v * dt
-        self.z_max = max(self.z_max, self.z)
+        self.z_max, self.z_min = max(self.z_max, self.z), min(self.z_min, self.z)
         return self.n * self.z
 
 
@@ -103,7 +123,7 @@ def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_sta
     touch.TouchPlan); finished(): True ends the motion there (the plan must be at rest then).
     force_check(plan_t, f_normal_raw) -> None, or the reason to stop (text); replaces the check of max_force against
     the value of the first 0.3 s.
-    limiter: a ContactForceLimiter; it lifts the commanded pose while pressing (force limit).
+    limiter: a ContactForceLimiter; it moves the commanded pose along the normal (eraser force control).
     Returns (reason, log dict with t, pos, target, f).
     """
     import pylibfranka as plf

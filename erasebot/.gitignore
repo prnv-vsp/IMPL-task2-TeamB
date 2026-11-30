@@ -9,3 +9,4 @@ offline_wheels/
 config/board_calibration.local.yaml
 config/eraser_calibration.local.yaml
 config/gripper.json
+config/*.bak.yaml

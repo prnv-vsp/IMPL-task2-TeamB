@@ -79,6 +79,10 @@ def load_saved_calibration(ss):
                                                marker_size_mm=float(ss.marker_mm))
             g.source = "config/board_calibration.local.yaml"
             state.set_board(ss, g)
+            import yaml                                  # the eraser length its plane was touched with
+            te = (yaml.safe_load(calibration.CONFIG.read_text()) or {}).get("touch_eraser") or {}
+            if te.get("pad_below_hand_tcp_mm"):
+                ss.eraser_tip_mm = float(te["pad_below_hand_tcp_mm"])
         except Exception as exc:
             ss.msg = ("warning", f"config/board_calibration.local.yaml could not be read: {exc}")
 
@@ -436,6 +440,18 @@ def _touch_apply(ss):
                          f"{TOUCH_TOOL_NAME[tool]} touched (saved in config/board_calibration.local.yaml).")
 
 
+def _save_standard(ss):
+    from .. import calibration
+    if not calibration.CONFIG.exists():
+        ss.msg = ("error", "No calibration on this PC to save.")
+        return
+    saved = calibration.save_as_standard()
+    state.log(ss, f"Calibration saved as the team standard ({saved})")
+    ss.msg = ("success", "Saved as the team standard (erasebot/config/board_calibration.yaml). Commit and push it: "
+                         "git add erasebot/config/board_calibration.yaml && git commit -m \"Calibration standard\" "
+                         "&& git push")
+
+
 def _reload_board(ss, what):
     from .. import calibration
     g = BoardGeometry.from_calibration(calibration.CONFIG, margin_mm=float(ss.margin),
@@ -535,6 +551,13 @@ def _touch_card(st, board):
                 else:
                     c1.caption(f"{use}: " + ("the camera plane." if tool == "pen" else
                                              "the drawing plane (no eraser touch yet)."))
+            c1, c2 = st.columns([3, 1], vertical_alignment="center")
+            c1.caption("Team standard: " + (f"saved {data['standard_saved_at']} (this calibration)."
+                                            if data.get("standard_saved_at") else "not this calibration.")
+                       + " Saving makes this PC's calibration (board, touched planes, eraser length) the one every "
+                         "checkout starts with: then commit and push erasebot/config/board_calibration.yaml.")
+            c2.button("Save as team standard", on_click=_save_standard, args=(ss,), width="stretch",
+                      key="save_standard")
     widgets.run_panel(st, on_finish=_touch_finished(ss))
 
 

@@ -30,7 +30,12 @@ ERASER_KEYS = ("T_base_drawing_eraser", "touch_eraser")
 
 
 def sync_from_shared(shared: Path = SHARED_CONFIG, local: Path = CONFIG) -> str:
-    """Bring the local calibration up to the team's standard where that is newer. Returns what was done."""
+    """Bring this PC's calibration to the team standard ONLY where that is safe; never lose a calibration:
+      no local file                                   -> copy the standard
+      the standard was SAVED (standard_saved_at) after this PC's file last changed -> take it (old file -> backup)
+      the same camera calibration, the standard has an eraser plane, the local not -> add it
+      anything else                                   -> keep this PC's calibration (it is newer)
+    Returns what was done."""
     import shutil
     import yaml
     if not shared.exists():
@@ -39,16 +44,36 @@ def sync_from_shared(shared: Path = SHARED_CONFIG, local: Path = CONFIG) -> str:
         shutil.copyfile(shared, local)
         return "copied the standard"
     s, l = yaml.safe_load(shared.read_text()) or {}, yaml.safe_load(local.read_text()) or {}
-    s_stamp, l_stamp = str(s.get("stamp", "")), str(l.get("stamp", ""))
-    if s_stamp > l_stamp:
+    saved = str(s.get("standard_saved_at", ""))
+    changed = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(local.stat().st_mtime))
+    if saved and saved > changed and saved != str(l.get("standard_saved_at", "")):
+        backup = local.with_name(f"{local.stem}.{time.strftime('%Y%m%d-%H%M%S')}.bak.yaml")
+        shutil.copyfile(local, backup)
         shutil.copyfile(shared, local)
-        return f"took the newer standard ({s_stamp} > {l_stamp})"
-    if s_stamp == l_stamp and ERASER_KEYS[0] in s and ERASER_KEYS[0] not in l:
+        return f"took the team standard saved {saved} (the old one: {backup.name})"
+    if str(s.get("stamp", "")) == str(l.get("stamp", "")) and ERASER_KEYS[0] in s and ERASER_KEYS[0] not in l:
         for k in ERASER_KEYS:
             l[k] = s[k]
         local.write_text(yaml.safe_dump(l, sort_keys=False))
         return "added the standard's eraser plane"
     return "kept the local calibration"
+
+
+def save_as_standard(local: Path = CONFIG, shared: Path = SHARED_CONFIG) -> str:
+    """This PC's calibration (board + pen / eraser planes + eraser length) -> the tracked standard
+    config/board_calibration.yaml. Commit and push it; every checkout takes it on its next start (unless it changed
+    its own calibration after this)."""
+    import yaml
+    data = yaml.safe_load(local.read_text()) or {}
+    saved = time.strftime("%Y-%m-%d %H:%M:%S")
+    data["standard_saved_at"] = saved
+    text = ("# The team's standard board calibration (camera + touched planes), saved from the EraseBot UI "
+            f"({saved}).\n# The UI works in config/board_calibration.local.yaml (not tracked) and takes this over when "
+            "it was saved after\n# that file last changed. Make a new standard: Board -> Touch calibration -> "
+            "Save as team standard.\n" + yaml.safe_dump(data, sort_keys=False))
+    shared.write_text(text)
+    local.write_text(yaml.safe_dump(data, sort_keys=False))          # this PC is on the standard now
+    return saved
 
 
 try:

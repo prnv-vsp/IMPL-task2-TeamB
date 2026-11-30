@@ -116,11 +116,22 @@ class StandardCalibrationTests(unittest.TestCase):
         self.assertIn("copied", calibration.sync_from_shared(self.shared, self.local))
         self.assertIn("T_base_drawing_eraser", yaml.safe_load(self.local.read_text()))
 
-    def test_newer_standard_replaces_an_older_local(self):
-        self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
+    def test_a_standard_saved_later_replaces_an_older_local_with_a_backup(self):
+        import os
+        self.write(self.shared, "2026-11-30 13:02:56", eraser=True, extra={"standard_saved_at": "2099-01-01 00:00:00"})
         self.write(self.local, "2026-11-23 14:27:56")
-        self.assertIn("newer", calibration.sync_from_shared(self.shared, self.local))
+        self.assertIn("team standard", calibration.sync_from_shared(self.shared, self.local))
         self.assertEqual(yaml.safe_load(self.local.read_text())["stamp"], "2026-11-30 13:02:56")
+        backups = list(Path(self.dir.name).glob("*.bak.yaml"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(yaml.safe_load(backups[0].read_text())["stamp"], "2026-11-23 14:27:56")
+
+    def test_a_newer_camera_stamp_alone_never_replaces_a_local_calibration(self):
+        """The rule that lost the lab PC's eraser calibration: the standard's camera stamp was newer."""
+        self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
+        self.write(self.local, "2026-11-23 14:27:56", extra={"touch_eraser": {"method": "made on the PC"}})
+        self.assertIn("kept", calibration.sync_from_shared(self.shared, self.local))
+        self.assertEqual(yaml.safe_load(self.local.read_text())["touch_eraser"]["method"], "made on the PC")
 
     def test_same_camera_calibration_gets_the_eraser_plane_and_keeps_its_pen_touch(self):
         self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
@@ -135,6 +146,24 @@ class StandardCalibrationTests(unittest.TestCase):
         self.write(self.local, "2026-12-02 09:00:00")
         self.assertIn("kept", calibration.sync_from_shared(self.shared, self.local))
         self.assertNotIn("T_base_drawing_eraser", yaml.safe_load(self.local.read_text()))
+
+    def test_save_as_standard_and_take_it_on_another_pc(self):
+        import os
+        import time
+        self.write(self.local, "2026-11-30 13:02:56", extra={"T_base_drawing_eraser": np.eye(4).tolist(),
+                                                              "touch_eraser": {"method": "PC",
+                                                                               "pad_below_hand_tcp_mm": 40.4}})
+        calibration.save_as_standard(self.local, self.shared)
+        other = Path(self.dir.name) / "other.local.yaml"                  # an older calibration on another PC
+        self.write(other, "2026-11-30 13:02:56")
+        old = time.time() - 3600
+        os.utime(other, (old, old))
+        self.assertIn("team standard", calibration.sync_from_shared(self.shared, other))
+        self.assertEqual(yaml.safe_load(other.read_text())["touch_eraser"]["method"], "PC")
+        # this PC itself: nothing to take over; a calibration made after the save stays
+        self.assertNotIn("team standard", calibration.sync_from_shared(self.shared, self.local))
+        self.write(other, "2026-12-01 09:00:00")
+        self.assertIn("kept", calibration.sync_from_shared(self.shared, other))
 
     def test_the_standard_in_the_repo_is_valid(self):
         g = BoardGeometry.from_calibration(calibration.SHARED_CONFIG)

@@ -110,8 +110,10 @@ def _sidebar(st):
                         help="Width of the trace the eraser really cleans (less than the pad). "
                              "Grid cells are sized so their diagonal is a bit below this.")
         c1, c2 = st.columns(2)
-        c1.number_input("Force (N)", 0.5, 25.0, step=0.5, key="erase_force",
-                        help="Push into the board while wiping (impedance control). Safety stops at 25 N.")
+        c1.number_input("Force (N)", 1.0, 18.0, step=1.0, key="erase_force",
+                        help="How hard the eraser presses on the board while wiping. Position control (default): "
+                             "the robot presses the pad deeper or lifts it to keep this force. Impedance control: "
+                             "the push force. Keep it at least 2 N below the force stop (Robot mode, 20 N).")
         c2.number_input("Speed (mm/s)", 10.0, 200.0, step=5.0, key="erase_speed")
         st.number_input("Rounds at most", 1, 10, step=1, key="max_rounds",
                         help="How often Erase the rest is offered before giving up.")
