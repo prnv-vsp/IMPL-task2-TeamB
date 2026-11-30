@@ -55,6 +55,8 @@ def tool_tip(tool: str, extra: dict) -> float:
         if extra.get("eraser_tip_mm"):
             return float(extra["eraser_tip_mm"]) / 1000
         return ERASER_TIP_BELOW_TCP
+    if extra.get("pen_tip_mm"):
+        return float(extra["pen_tip_mm"]) / 1000
     return TOOL_TIP_BELOW_TCP["pen"]
 
 
@@ -163,7 +165,7 @@ class ImpedanceRunner:
             return self._run_home(job)
         if job.settings.extra.get("mode") == "pick":
             return self._run_pick(job)
-        if self.backend == "real" and job.settings.extra.get("mode") == "eraser_calib":
+        if self.backend == "real" and job.settings.extra.get("mode") in ("eraser_calib", "pen_calib"):
             return self._run_eraser_script(job)
         if self.backend == "real" and job.settings.extra.get("mode") == "touch":
             return self._run_touch_pose(job)
@@ -619,9 +621,10 @@ class ImpedanceRunner:
             _reset_ee(robot)
 
     def _run_eraser_script(self, job: Job):
-        """Real robot: the eraser touch-off with Yash's calibration/tcp_calibration_duster.py, run exactly as on the
-        command line (it worked there), with ROS sourced for pinocchio. The UI's safety checkbox answers its "Start?"
-        question. Output -> job log; Stop -> SIGINT, then SIGTERM; result (its yaml) -> self.result."""
+        """Real robot: a touch-off with Yash's scripts, run exactly as on the command line (they worked there), with ROS
+        sourced for pinocchio: mode "eraser_calib" -> calibration/tcp_calibration_duster.py, "pen_calib" ->
+        calibration/tcp_calibration.py. The UI's safety checkbox answers their "Start?" question.
+        Output -> job log; Stop -> SIGINT, then SIGTERM; result (its yaml) -> self.result."""
         import shlex
         import signal
         import subprocess
@@ -633,10 +636,18 @@ class ImpedanceRunner:
             st, ex = job.settings, job.settings.extra
             calib_dir = Path(ex.get("calib_dir") or link.IMPEDANCE_DIR.parent / "calibration")    # (tests: a stand-in)
             out = Path(ex["out_file"])
-            args = ["python3", "-u", "tcp_calibration_duster.py", "--ip", st.robot_ip, "--board", str(ex["board_file"]),
-                    "--pad-offset", f"{float(ex['pad_offset_m']):.4f}", "--offset", f"{float(ex['offset_m']):.4f}",
-                    "--below", f"{float(ex['below_m']):.4f}", "--stop-force", f"{float(ex['stop_force_n']):g}",
-                    "--out", str(out)]
+            pen = ex.get("mode") == "pen_calib"
+            script, what = ("tcp_calibration.py", "pen") if pen else ("tcp_calibration_duster.py", "eraser")
+            args = ["python3", "-u", script, "--ip", st.robot_ip, "--board", str(ex["board_file"])]
+            if pen:
+                args += ["--pen-length", f"{float(ex['pen_length_m']):.4f}",
+                         "--contact-force", f"{float(ex['contact_force_n']):g}",
+                         "--stop-force", f"{float(ex['stop_force_n']):g}", "--speed", f"{float(ex['speed_m_s']):.4f}",
+                         "--reflex-force", f"{min(30.0, max(10.0, float(ex['stop_force_n']) + 2.0)):g}"]
+            else:
+                args += ["--pad-offset", f"{float(ex['pad_offset_m']):.4f}", "--offset", f"{float(ex['offset_m']):.4f}",
+                         "--below", f"{float(ex['below_m']):.4f}", "--stop-force", f"{float(ex['stop_force_n']):g}"]
+            args += ["--out", str(out)]
             self._update(message="resetting the robot's EE to the hand TCP")
             try:                                          # a UI job may have left it at the pen tip / eraser pad
                 link.franka_robot_class()
@@ -653,7 +664,7 @@ class ImpedanceRunner:
             sh = ("for f in /opt/ros/humble/setup.bash $HOME/franka_ros2_ws/install/setup.bash; do "
                   "[ -f \"$f\" ] && source \"$f\" >/dev/null 2>&1; done; exec " + shlex.join(args))
             self._log("$ " + shlex.join(args) + f"   (in {calib_dir})")
-            self._update(message="starting Yash's eraser calibration (tcp_calibration_duster.py)")
+            self._update(message=f"starting Yash's {what} calibration ({script})")
             proc = subprocess.Popen(["bash", "-c", sh], cwd=calib_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
             proc.stdin.write("y\n")                       # its "Start? The arm will move. [y/N]"
@@ -683,8 +694,8 @@ class ImpedanceRunner:
                 self._update(message=last[:140], progress=min(contacts / 5, 1.0))
             code = proc.wait()
             if code == 0 and out.exists():
-                self.result = {"eraser_calib": yaml.safe_load(out.read_text()), "out_file": str(out)}
-                state, msg = "done", f"eraser calibration done: {contacts} contacts, saved {out.name}"
+                self.result = {f"{what}_calib": yaml.safe_load(out.read_text()), "out_file": str(out)}
+                state, msg = "done", f"{what} calibration done: {contacts} contacts, saved {out.name}"
             elif self._stop.is_set():
                 state, msg = "stopped", "stopped by the user"
             else:

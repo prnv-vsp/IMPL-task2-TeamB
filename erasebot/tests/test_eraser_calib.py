@@ -117,5 +117,63 @@ class EraserCalibTests(unittest.TestCase):
         self.assertEqual(r.status().state, "stopped", r.status().message)
 
 
+PEN_STAND_IN = r'''
+import argparse, sys, yaml
+ap = argparse.ArgumentParser()
+for a in ("--ip", "--board", "--pen-length", "--contact-force", "--stop-force", "--speed", "--reflex-force", "--out"):
+    ap.add_argument(a)
+a = ap.parse_args()
+if input("Start? The arm will move. [y/N] ").strip().lower() != "y":
+    sys.exit("aborted, the arm did not move")
+contacts = []
+for k, n in enumerate(["centre", "near P0", "near P1", "near P2", "near P3"]):
+    p = [0.3 + 0.05 * k, -0.3, -0.002]
+    print(f"  {n:9s} contact at {p}  (-2.00 mm from the camera plane; peak 3.1 N)", flush=True)
+    contacts.append({"point": n, "position": p, "from_camera_plane_mm": -2.0, "in_air_force_N": 0.5,
+                     "peak_force_N": 3.1})
+yaml.safe_dump({"pen_length_nominal": float(a.pen_length), "pen_length_estimate": 0.088,
+                "touched_plane": {"n": [0.0, 0.0, 1.0], "d": 0.002}, "contacts": contacts,
+                "residuals_mm": [0.0] * 5, "angle_to_camera_plane_deg": 0.3, "stamp": "2026-11-30 16:30:00"},
+               open(a.out, "w"))
+'''
+
+
+class PenCalibTests(unittest.TestCase):
+    def test_pen_runs_yashs_tcp_calibration_and_applies(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "tcp_calibration.py").write_text(PEN_STAND_IN)
+            out = d / "pen_calibration.local.yaml"
+            g = BoardGeometry(width_mm=400, height_mm=300, T_base_drawing=np.eye(4))
+            st = JobSettings(backend="real", tool="pen", robot_ip="0.0.0.0",
+                             extra={"mode": "pen_calib", "calib_dir": str(d), "board_file": str(d / "b.yaml"),
+                                    "out_file": str(out), "pen_length_m": 0.090, "contact_force_n": 1.0,
+                                    "stop_force_n": 3.0, "speed_m_s": 0.002})
+            r = ImpedanceRunner("real")
+            r._run(Job(StrokeList(400, 300, None, []), g, st, "Touch calibration, pen"))
+            s = r.status()
+            self.assertEqual(s.state, "done", s.message)
+            self.assertTrue(any("tcp_calibration.py" in l and "--pen-length 0.0900" in l for l in s.log))
+            self.assertIn("pen_calib", r.result)
+
+            from erasebot import calibration
+            from erasebot.ui import board_page, state
+            rep = board_page._calib_report(r.result)
+            self.assertEqual(rep["tool"], "pen")
+            self.assertAlmostEqual(rep["offset"], -2.0)
+            cfg = d / "board_calibration.local.yaml"
+            T = np.eye(4)
+            cfg.write_text(yaml.safe_dump({"T_base_drawing": T.tolist(), "marker_centres_base": {
+                i: [x, y, 0.0] for i, (x, y) in enumerate([(0, 0), (0.4, 0), (0.4, 0.3), (0, 0.3)])}}))
+            ss = Session(state.DEFAULTS)
+            ss.log, ss.touch_report, ss.pen_tip_mm = [], rep, 80.0
+            with mock.patch.object(calibration, "CONFIG", cfg):
+                board_page._touch_apply(ss)
+            data = yaml.safe_load(cfg.read_text())
+            self.assertAlmostEqual(np.asarray(data["T_base_drawing"])[2, 3], -0.002, places=9)   # drawing: touched
+            self.assertAlmostEqual(data["touch"]["pen_tip_below_hand_tcp_mm"], 90.0)
+            self.assertAlmostEqual(ss.pen_tip_mm, 90.0)
+
+
 if __name__ == "__main__":
     unittest.main()
