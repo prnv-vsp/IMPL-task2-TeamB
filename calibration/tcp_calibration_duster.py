@@ -105,8 +105,10 @@ def main():
         sys.exit('aborted, the arm did not move')
 
     for name, p, q_up, q_app, line in plan:
+        print(f'  {name}: moving above it ...', flush=True)
         arm.move_joints(q_up, args.joint_speed)
         arm.move_joints(q_app, args.joint_speed / 3)
+        print(f'  {name}: descending ...', flush=True)
         pad0 = model.tip_pose(arm.q()).translation                  # nominal pad centre
         s, F = arm.descend(line, n, args.speed, args.stop_force, tc.APPROACH + tc.OVERTRAVEL, lambda *_: None)
         base = tc.in_air_force(s, F)
