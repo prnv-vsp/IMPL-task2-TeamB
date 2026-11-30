@@ -175,11 +175,17 @@ def main():
           f"(along the tool: {float(e @ -n)*1e3:+.1f} mm below). Heights below use our model.")
     if st['abort']:
         print(f'STOPPED EARLY: {st["abort"]}')
-    if st['h_contact'] is None:
+    # contact as the calibration finds it: start of the FINAL force rise (an in-air drift of ~1 N trips the
+    # first-crossing value used live above)
+    a = np.isin(ph, ['approach', 'press'])
+    hit = tc.find_contact(H[a][0] - H[a], F[a], 1.0) if a.sum() > 10 else None
+    h_c = None if hit is None or hit[1] == 0 else float(H[a][0] - hit[0])
+    if h_c is None:
         print('No contact found.')
     else:
-        print(f'First contact (1 N) at {st["h_contact"]*1e3:+.2f} mm from the calibrated plane '
+        print(f'Contact (start of the final force rise, 1 N) at {h_c*1e3:+.2f} mm from the calibrated plane '
               '(the calibration check: ~0 mm, within ~1-2 mm is good)')
+        st['h_contact'] = h_c
     m = ph == 'slide'
     if m.any():
         held = (ph == 'slide') | (ph == 'hold')
