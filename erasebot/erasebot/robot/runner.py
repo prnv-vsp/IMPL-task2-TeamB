@@ -974,13 +974,8 @@ def _preflight(board, s0, job, strokes, ms, config):
     h0 = board.height(s0.ee_pos)
     if h0 < 0.03:
         problems.append(f"the tool point is {h0 * 1000:.0f} mm above the board: guide the arm up to at least 30 mm")
-    if strokes:
-        x, y = strokes[0].points[0]
-        u, v = job.board.to_drawing(x, y)
-        entry = board.to_base(float(u), float(v), config.ENTRY_HEIGHT + ms.hover)
-        dist = float(np.linalg.norm(entry - s0.ee_pos))
-        if dist > 0.6:
-            problems.append(f"the first point is {dist * 100:.0f} cm away: guide the arm closer to the board (< 60 cm)")
+    # (no limit on how far away the first point is: the home pose is high above the board so the camera sees all
+    # markers, and the first move is a slow minimum-jerk line; Pranav's 60 cm limit was for his soft spring)
     tilt = float(np.degrees(np.linalg.norm(_rot_error(board.tool_rotation(s0.ee_rot), s0.ee_rot))))
     if tilt > 45:
         problems.append(f"the hand is {tilt:.0f}° from pointing at the board: turn it roughly downwards (< 45°)")
