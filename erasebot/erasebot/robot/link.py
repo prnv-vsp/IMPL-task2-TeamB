@@ -77,12 +77,18 @@ def franka_robot_class():
     return FrankaRobot
 
 
-def board_for(geometry, backend: str):
-    """Pranav's Board for a job: the calibration if there is one, else (sim only) his simulated board."""
+def board_for(geometry, backend: str, tool: str = "pen"):
+    """Pranav's Board for a job: the calibration if there is one, else (sim only) his simulated board.
+    tool "eraser": the plane the eraser pad touched, if the eraser has its own touch calibration."""
     config, Board, *_ = core()
     if geometry.T_base_drawing is not None:
-        corners = [geometry.to_base(*xy) for xy in (geometry.marker_centres_mm()[k] for k in range(4))]
-        return Board(geometry.T_base_drawing, corners, source=geometry.source)
+        T = np.asarray(geometry.frame_for(tool), float)
+        corners = []
+        for xy in (geometry.marker_centres_mm()[k] for k in range(4)):
+            u, v = geometry.to_drawing(*xy)
+            corners.append(T[:3, 3] + T[:3, :3] @ np.array([float(u), float(v), 0.0]))
+        source = geometry.source + (" (eraser touched plane)" if T is not geometry.T_base_drawing else "")
+        return Board(T, corners, source=source)
     if backend == "sim":
         return Board.load(config.SIM_BOARD_YAML)
     raise LinkError("The board is not calibrated: calibrate it (Board mode) before running on the robot.")

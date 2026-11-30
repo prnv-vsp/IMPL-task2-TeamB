@@ -11,8 +11,8 @@ from ..drawing.strokes import DEFAULT_PEN
 DEFAULTS = {
     # board (Board mode)
     "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0, "auto_size": True, "size_meas": None,
-    "touch_speed_mm": 2.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None,
-    "calib_T": None, "calib_source": None, "calib_warnings": [],
+    "touch_speed_mm": 2.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None, "touch_tool": "pen", "touch_job_tool": "pen",
+    "calib_T": None, "calib_T_eraser": None, "calib_source": None, "calib_warnings": [],
     # drawing (Drawing mode)
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
     "fill_on": False, "svg_key": None, "place": None, "aspect": 1.0, "last_nonce": None,
@@ -40,7 +40,7 @@ DEFAULTS = {
 
 # Widget keys whose values must survive a mode switch (Streamlit drops a widget's value when it is not drawn).
 KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_mm", "touch_contact_n",
-        "touch_stop_n", "safe_touch", "spacing", "optimize", "pen", "keep_colors", "view",
+        "touch_stop_n", "touch_tool", "safe_touch", "spacing", "optimize", "pen", "keep_colors", "view",
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_speed",
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
@@ -53,7 +53,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_m
         "eraser_grasp_below_mm", "teach_slot", "detector_name", "compressor_name", "planner_name", "live_cam")
 
 # Saved in the setup file.
-SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_source", "spacing", "optimize",
+SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_T_eraser", "calib_source", "spacing", "optimize",
                 "pen", "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force",
                 "erase_speed", "px_per_mm", "max_rounds", "adapter_mm", "grasp_force", "grasp_speed", "approach_mm",
                 "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
@@ -92,8 +92,9 @@ def log(ss, msg: str) -> None:
 
 def board(ss) -> BoardGeometry:
     T = None if ss.get("calib_T") is None else np.asarray(ss.calib_T, float)
+    Te = None if T is None or ss.get("calib_T_eraser") is None else np.asarray(ss.calib_T_eraser, float)
     return BoardGeometry(width_mm=float(ss.board_w), height_mm=float(ss.board_h), margin_mm=float(ss.margin),
-                         marker_size_mm=float(ss.marker_mm), T_base_drawing=T,
+                         marker_size_mm=float(ss.marker_mm), T_base_drawing=T, T_base_drawing_eraser=Te,
                          source=ss.get("calib_source") or "size entered by hand",
                          warnings=list(ss.get("calib_warnings") or []))
 
@@ -102,6 +103,8 @@ def set_board(ss, geometry: BoardGeometry) -> None:
     ss.board_w, ss.board_h = geometry.width_mm, geometry.height_mm
     ss.marker_mm = geometry.marker_size_mm
     ss.calib_T = None if geometry.T_base_drawing is None else np.asarray(geometry.T_base_drawing).tolist()
+    ss.calib_T_eraser = (None if geometry.T_base_drawing_eraser is None
+                         else np.asarray(geometry.T_base_drawing_eraser).tolist())
     ss.calib_source = geometry.source
     ss.calib_warnings = list(geometry.warnings)
 

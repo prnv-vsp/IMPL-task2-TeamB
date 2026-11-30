@@ -28,7 +28,7 @@ def _load_calibration(ss):
 
 
 def _forget_calibration(ss):
-    ss.calib_T, ss.calib_source, ss.calib_warnings = None, None, []
+    ss.calib_T, ss.calib_T_eraser, ss.calib_source, ss.calib_warnings = None, None, None, []
     state.log(ss, "Board calibration removed: size entered by hand")
 
 
@@ -291,11 +291,18 @@ def _plane_text(st, ss, board, frame):
             f"tilt to the camera axis: {p.tilt_deg:.1f}°", language=None)
 
 
-# ---------- touch calibration (pen tip on the board, Yash's method on Pranav's control loop) ----------
+# ---------- touch calibration (pen tip or eraser pad on the board, Yash's method on Pranav's control loop) ----------
+# Each tool gets its own touched plane (Yash: tcp_calibration.py for the pen, tcp_calibration_duster.py for the pad):
+# a tool-length error moves all its contacts by the same amount, so a tool works right on the plane IT touched.
+#   pen    -> T_base_drawing (+ "touch", "board")          used for drawing
+#   eraser -> T_base_drawing_eraser (+ "touch_eraser")     used for erasing
+TOUCH_TOOL_NAME = {"pen": "pen tip", "eraser": "eraser pad"}
+
+
 def _touch_settings(ss, backend):
     from ..contracts import JobSettings
     from .drawing_page import station_settings
-    return JobSettings(backend=backend, tool="pen", pen=ss.pen, robot_ip=ss.robot_ip,
+    return JobSettings(backend=backend, tool=ss.touch_tool, pen=ss.pen, robot_ip=ss.robot_ip,
                        extra={"mode": "touch", "touch_speed": float(ss.touch_speed_mm) / 1000,
                               "touch_contact_n": float(ss.touch_contact_n), "touch_stop_n": float(ss.touch_stop_n),
                               **state.real_controller(ss),
@@ -313,9 +320,10 @@ def _touch_start(ss, real: bool):
                              "in), not the UI demo.")
         return
     ss.touch_report = None
+    ss.touch_job_tool = ss.touch_tool
     board = state.board(ss)
     widgets.start_job(ss, StrokeList(board.width_mm, board.height_mm, None, []), _touch_settings(ss, backend),
-                      "Touch calibration" + (" (robot)" if real else " (simulation)"))
+                      f"Touch calibration, {ss.touch_tool}" + (" (robot)" if real else " (simulation)"))
 
 
 def _touch_finished(ss):
@@ -328,8 +336,9 @@ def _touch_finished(ss):
             return
         from ..robot import link
         from ..robot.touch import fit_touched
-        board = link.board_for(state.board(ss), ss.run_backend)
-        rep = {"backend": ss.run_backend, "names": res.names, "heights": res.heights_mm,
+        tool = ss.get("touch_job_tool", "pen")
+        board = link.board_for(state.board(ss), ss.run_backend, tool)
+        rep = {"backend": ss.run_backend, "tool": tool, "names": res.names, "heights": res.heights_mm,
                "fmax": [float(f) for f in res.forces_max], "ok": res.ok}
         if res.ok:
             f = fit_touched(res, board)
@@ -341,7 +350,7 @@ def _touch_finished(ss):
 
 
 def _touch_apply(ss):
-    """Write the touched plane into config/board_calibration.yaml and use it for the board."""
+    """Write the touched plane of the tool into config/board_calibration.yaml and use it."""
     import numpy as np
     import yaml
     from .. import calibration
@@ -350,32 +359,53 @@ def _touch_apply(ss):
     if not rep or not rep.get("ok") or not calibration.CONFIG.exists():
         ss.msg = ("error", "Nothing to apply: run the touch calibration first (and calibrate with the camera).")
         return
+    tool = rep.get("tool", "pen")
     data = yaml.safe_load(calibration.CONFIG.read_text())
     T_cam = np.asarray(data.get("T_base_drawing_camera", data["T_base_drawing"]), float)
-    mc = data["marker_centres_base"]
-    centres = {i: np.asarray(mc[i] if i in mc else mc[str(i)], float) for i in (0, 1, 2, 3)}
-    data["board"] = calibration.board_section(centres, rep["n"], rep["d"])
-    data["T_base_drawing_camera"] = T_cam.tolist()
-    data["T_base_drawing"] = touched_frame(T_cam, rep["n"], rep["d"]).tolist()
-    data["touch"] = {"method": f"pen tip touched {sum(h is not None for h in rep['heights'])} points "
-                               f"({rep['backend']}), stop at {ss.touch_stop_n:g} N",
-                     "contacts_base": [c for c in rep["contacts"] if c is not None],
-                     "plane_normal_form": {"n": rep["n"], "d": rep["d"], "equation": "n . p + d = 0"},
-                     "offset_to_camera_plane_mm": rep["offset"], "tilt_to_camera_plane_deg": rep["tilt"],
-                     "residuals_mm": rep["residuals"]}
+    T_touched = touched_frame(T_cam, rep["n"], rep["d"]).tolist()
+    section = {"method": f"{TOUCH_TOOL_NAME[tool]} touched {sum(h is not None for h in rep['heights'])} points "
+                         f"({rep['backend']}), stop at {ss.touch_stop_n:g} N",
+               "contacts_base": [c for c in rep["contacts"] if c is not None],
+               "plane_normal_form": {"n": rep["n"], "d": rep["d"], "equation": "n . p + d = 0"},
+               "offset_to_camera_plane_mm": rep["offset"], "tilt_to_camera_plane_deg": rep["tilt"],
+               "residuals_mm": rep["residuals"]}
+    if tool == "eraser":
+        data["T_base_drawing_eraser"] = T_touched
+        data["touch_eraser"] = section
+    else:
+        mc = data["marker_centres_base"]
+        centres = {i: np.asarray(mc[i] if i in mc else mc[str(i)], float) for i in (0, 1, 2, 3)}
+        data["board"] = calibration.board_section(centres, rep["n"], rep["d"])
+        data["T_base_drawing_camera"] = T_cam.tolist()
+        data["T_base_drawing"] = T_touched
+        data["touch"] = section
     calibration.CONFIG.write_text(yaml.safe_dump(data, sort_keys=False))
+    _reload_board(ss, "touched plane")
+    state.log(ss, f"Touched plane ({tool}) applied: {rep['offset']:+.1f} mm, {rep['tilt']:.2f}° against the "
+                  "camera plane")
+    ss.msg = ("success", f"{'Erasing' if tool == 'eraser' else 'Drawing'} now uses the plane the "
+                         f"{TOUCH_TOOL_NAME[tool]} touched (saved in config/board_calibration.yaml).")
+
+
+def _reload_board(ss, what):
+    from .. import calibration
     g = BoardGeometry.from_calibration(calibration.CONFIG, margin_mm=float(ss.margin),
                                        marker_size_mm=float(ss.marker_mm))
-    g.source = "config/board_calibration.yaml (touched plane)"
+    g.source = f"config/board_calibration.yaml ({what})"
     state.set_board(ss, g)
-    state.log(ss, f"Touched plane applied: {rep['offset']:+.1f} mm, {rep['tilt']:.2f}° against the camera plane")
-    ss.msg = ("success", "The board now uses the touched plane (saved in config/board_calibration.yaml).")
 
 
-def _touch_undo(ss):
+def _touch_undo(ss, tool="pen"):
     import yaml
     from .. import calibration
     data = yaml.safe_load(calibration.CONFIG.read_text())
+    if tool == "eraser":
+        data.pop("T_base_drawing_eraser", None)
+        data.pop("touch_eraser", None)
+        calibration.CONFIG.write_text(yaml.safe_dump(data, sort_keys=False))
+        _reload_board(ss, "touched plane" if "touch" in data else "camera")
+        ss.msg = ("success", "The eraser uses the drawing plane again.")
+        return
     if "T_base_drawing_camera" not in data:
         return
     data["T_base_drawing"] = data.pop("T_base_drawing_camera")
@@ -383,11 +413,8 @@ def _touch_undo(ss):
     data.pop("board", None)
     calibration.CONFIG.write_text(yaml.safe_dump(data, sort_keys=False))
     calibration.add_board_section()                       # the camera plane's corners again
-    g = BoardGeometry.from_calibration(calibration.CONFIG, margin_mm=float(ss.margin),
-                                       marker_size_mm=float(ss.marker_mm))
-    g.source = "config/board_calibration.yaml"
-    state.set_board(ss, g)
-    ss.msg = ("success", "Back to the camera plane.")
+    _reload_board(ss, "camera")
+    ss.msg = ("success", "Drawing is back on the camera plane.")
 
 
 def _touch_card(st, board):
@@ -396,10 +423,14 @@ def _touch_card(st, board):
     from . import widgets
     ss = st.session_state
     with st.container(border=True):
-        st.markdown("**Touch calibration** · pen tip on the board")
-        st.caption("The pen touches 5 points (centre, and 25 % in from each marker) slowly along the board normal "
-                   "and stops at the stop force. The plane through the contacts is where the pen really meets the "
-                   "board: accurate to ~0.1 mm, the camera plane only to a few mm.")
+        st.markdown("**Touch calibration** · pen tip or eraser pad on the board")
+        st.caption("The tool touches 5 points (centre, and 25 % in from each marker) slowly along the board normal "
+                   "and stops at the stop force. The plane through the contacts is where the tool really meets the "
+                   "board: accurate to ~0.1 mm, the camera plane only to a few mm. Each tool gets its own plane "
+                   "(a tool-length error shifts all its contacts alike): the pen's is used for drawing, the "
+                   "eraser's for erasing.")
+        st.radio("Tool", ["pen", "eraser"], key="touch_tool", horizontal=True,
+                 format_func={"pen": "Pen", "eraser": "Eraser"}.get)
         with st.expander("Settings"):
             c1, c2, c3 = st.columns(3)
             c1.number_input("Speed (mm/s)", 1.0, 20.0, step=1.0, key="touch_speed_mm")
@@ -408,31 +439,37 @@ def _touch_card(st, board):
         c1, c2 = st.columns([1, 1.3], vertical_alignment="bottom")
         c1.button("Simulate touch", on_click=_touch_start, args=(ss, False), width="stretch")
         with c2:
-            st.checkbox("Pen in the gripper, area clear, hand on the stop", key="safe_touch")
+            st.checkbox(f"{'Eraser' if ss.touch_tool == 'eraser' else 'Pen'} in the gripper, area clear, "
+                        "hand on the stop", key="safe_touch")
             st.button("Touch on the robot", type="primary", on_click=_touch_start, args=(ss, True), width="stretch",
                       disabled=not ss.get("safe_touch"))
         rep = ss.get("touch_report")
         if rep:
             rows = [f"{n}: " + ("no contact" if h is None else f"{h:+.2f} mm above the camera plane")
                     + f", max {fm:.1f} N" for n, h, fm in zip(rep["names"], rep["heights"], rep["fmax"])]
-            st.caption(f"Last touch ({rep['backend']}):  \n" + "  \n".join(rows))
+            st.caption(f"Last touch ({rep.get('tool', 'pen')}, {rep['backend']}):  \n" + "  \n".join(rows))
             if rep["ok"]:
                 st.markdown(f"Touched plane: **{rep['offset']:+.2f} mm** above the camera plane, tilted "
                             f"**{rep['tilt']:.2f}°** to it, contacts within {max(map(abs, rep['residuals'])):.2f} mm "
                             "of it.")
-                st.button("Use the touched plane for the board", on_click=_touch_apply, args=(ss,),
-                          width="stretch", type="primary")
+                st.button("Use the touched plane for " + ("erasing" if rep.get("tool") == "eraser" else "drawing"),
+                          on_click=_touch_apply, args=(ss,), width="stretch", type="primary")
             else:
-                st.warning("Fewer than 3 contacts: no plane. Check the pen is in the gripper and the camera "
-                           "calibration is plausible.")
+                st.warning(f"Fewer than 3 contacts: no plane. Check the {rep.get('tool', 'pen')} is in the gripper "
+                           "and the camera calibration is plausible.")
         if calibration.CONFIG.exists():
             data = yaml.safe_load(calibration.CONFIG.read_text())
-            if "touch" in data:
-                tc = data["touch"]
+            for tool, key, use in (("pen", "touch", "Drawing"), ("eraser", "touch_eraser", "Erasing")):
                 c1, c2 = st.columns([3, 1], vertical_alignment="center")
-                c1.caption(f"In use: touched plane ({tc['method']}), {tc['offset_to_camera_plane_mm']:+.2f} mm / "
-                           f"{tc['tilt_to_camera_plane_deg']:.2f}° against the camera plane.")
-                c2.button("Undo", on_click=_touch_undo, args=(ss,), width="stretch", key="touch_undo")
+                if key in data:
+                    tc = data[key]
+                    c1.caption(f"{use}: touched plane ({tc['method']}), {tc['offset_to_camera_plane_mm']:+.2f} mm / "
+                               f"{tc['tilt_to_camera_plane_deg']:.2f}° against the camera plane.")
+                    c2.button("Undo", on_click=_touch_undo, args=(ss, tool), width="stretch",
+                              key=f"touch_undo_{tool}")
+                else:
+                    c1.caption(f"{use}: " + ("the camera plane." if tool == "pen" else
+                                             "the drawing plane (no eraser touch yet)."))
     widgets.run_panel(st, on_finish=_touch_finished(ss))
 
 

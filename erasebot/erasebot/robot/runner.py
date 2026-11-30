@@ -115,12 +115,12 @@ class ImpedanceRunner:
         t_wall = time.time()
         try:
             config, Board, Safety, run, report, CartesianImpedance = link.core()
-            board = link.board_for(job.board, self.backend)
             st = job.settings
             touch = st.extra.get("mode") == "touch"
             dry = bool(st.extra.get("dry_run")) and not touch
             self.result = None
             tool = st.tool if touch else ("eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen")
+            board = link.board_for(job.board, self.backend, tool)
             speed = float(st.extra.get("sim_speed", self.speed))
             # hold the last point before finishing: soft gains settle slowly (run_square: 1.5 s; 0.5 s ended
             # the run while the arm was still moving)
@@ -445,11 +445,11 @@ class ImpedanceRunner:
             from .pose import errors_text, recover_if_needed
             from .pose_runner import as_T, run_pose_control
             config = link.core()[0]
-            board = link.board_for(job.board, "real")
             st = job.settings
             dry = bool(st.extra.get("dry_run"))
             strokes = job.strokes.strokes
             tool = "eraser" if any(s.tool == "eraser" for s in strokes) else "pen"
+            board = link.board_for(job.board, "real", tool)
             press = float(st.extra.get("press_mm", 1.0)) / 1000
             max_force = float(st.extra.get("position_max_force", 15.0))
             scale = float(st.extra.get("real_speed_scale", 1.0))

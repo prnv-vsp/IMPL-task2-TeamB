@@ -28,6 +28,8 @@ class BoardGeometry:
     margin_mm: float = 40.0              # keep tools this far from the edges (the markers sit at the corners)
     marker_size_mm: float = 50.0         # black square of the board markers
     T_base_drawing: np.ndarray | None = None   # 4x4 from a calibration, None if not calibrated
+    T_base_drawing_eraser: np.ndarray | None = None   # the plane the eraser pad touched (touch calibration with
+                                                      # the eraser); None: the eraser uses T_base_drawing too
     source: str = "default size"
     warnings: list[str] = field(default_factory=list)
 
@@ -115,8 +117,16 @@ class BoardGeometry:
         skew = abs(1000 * (local[1][0] - local[2][0])) + abs(1000 * (local[3][0] - local[0][0]))
         if skew > 5.0:
             warnings.append(f"The markers are not a rectangle ({skew:.0f} mm skew). The UI uses the mean size.")
+        Te = np.asarray(d["T_base_drawing_eraser"], float) if d.get("T_base_drawing_eraser") is not None else None
         return cls(width_mm=round(width, 1), height_mm=round(height, 1), margin_mm=margin_mm,
-                   marker_size_mm=marker_size_mm, T_base_drawing=T, source=source, warnings=warnings)
+                   marker_size_mm=marker_size_mm, T_base_drawing=T, source=source, warnings=warnings,
+                   T_base_drawing_eraser=Te)
+
+    def frame_for(self, tool: str) -> np.ndarray | None:
+        """The drawing frame a tool works in: the eraser's own touched plane if there is one."""
+        if tool == "eraser" and self.T_base_drawing_eraser is not None:
+            return self.T_base_drawing_eraser
+        return self.T_base_drawing
 
 
 REACH_M = 0.80        # tool reach used for planning (FR3 ~0.855 m; Pranav's safety stops at 0.85 m from the base)
