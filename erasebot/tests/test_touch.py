@@ -93,7 +93,7 @@ class TouchPoseControlTests(unittest.TestCase):
         sess = Board3mmLower(T0)
         reason, _ = run_pose_control(lambda: sess, plan, b.normal, 10.0, lambda: False, settle_s=0.3,
                                      observe=plan.observe, finished=lambda: plan.done_at is not None,
-                                     force_check=lambda tau, f: plan.safety(tau, f, 10.0, 10.0))   # as the runner
+                                     force_check=lambda tau, f: plan.safety(tau, f, 10.0, 4.0))   # as the runner
         self.assertEqual(reason, "done")
         self.assertLess(sess.t, plan.duration - 5)               # descents cut at the stop force
         res = plan.result()
@@ -120,7 +120,7 @@ class TouchPoseControlTests(unittest.TestCase):
         self.assertAlmostEqual(plan.excess_force(t, 0.4), 0.0, places=6)
         self.assertGreater(plan.excess_force(t, 12.4), 10.0)
         self.assertIsNone(plan.excess_force(0.5, 30.0))           # in the air: no check
-        self.assertIn("touching", plan.safety(t, 12.4, 10.0, 10.0))
+        self.assertIn("touching", plan.safety(t, 12.4, 10.0, 4.0))
 
     def test_tool_longer_than_set_stops_in_the_air(self):
         """The pad hits the board 25 mm higher than expected: during the move down to the descent start, the
@@ -146,7 +146,7 @@ class TouchPoseControlTests(unittest.TestCase):
         sess = LongTool(T0)
         reason, log = run_pose_control(lambda: sess, plan, b.normal, 10.0, lambda: False, settle_s=0.3,
                                        observe=plan.observe, finished=lambda: plan.done_at is not None,
-                                       force_check=lambda tau, f: plan.safety(tau, f, 10.0, 10.0))
+                                       force_check=lambda tau, f: plan.safety(tau, f, 10.0, 4.0))
         self.assertIn("during a move", reason)
         self.assertLess(log["f"].max() if len(log["f"]) else 0.0, 20.0)
 
