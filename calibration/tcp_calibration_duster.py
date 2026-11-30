@@ -91,6 +91,8 @@ def main():
     arm = tc.FrankaArm(args, model)
     contacts, log = [], []
 
+    print('Singularity / joint-limit check of every pose (above each point, the whole descent):')
+    targets = tc.avoid_singular(model, targets, n, arm.q())
     plan = tc.plan_touches(model, targets, n, arm.q())
     print(f'Touch points (base frame), pad facing {np.round(-n, 4).tolist()}:')
     for name, p, *_ in plan:
