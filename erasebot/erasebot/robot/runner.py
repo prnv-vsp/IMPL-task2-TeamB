@@ -36,7 +36,7 @@ PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated boar
 
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
 # pen: MEASURE; eraser: the UI's "Eraser pad below the hand TCP" (job extra eraser_tip_mm), else Pranav's CAD duster
-TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}
+TOOL_TIP_BELOW_TCP = {"pen": 0.175, "eraser": None}   # pen: measured on the FR3 (2026-11-30); the UI's field wins
 ERASER_FORCE = 10.0             # N, position control: the eraser force when none is set (Yash's erase.py: 10 N)
 POSITION_MAX_FORCE = 20.0       # N, position control: force stop along the board normal (UI "Force stop")
 POSITION_REFLEX_CART = [30.0, 30.0, 30.0, 25.0, 25.0, 25.0]        # N / Nm, the robot's reflex in position control

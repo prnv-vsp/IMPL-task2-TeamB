@@ -573,7 +573,9 @@ def _touch_card(st, board):
             c1, c2, c3 = st.columns(3)
             c1.number_input("Speed (mm/s)", 1.0, 20.0, step=1.0, key="touch_speed_mm")
             c2.number_input("Contact at (N)", 0.3, 5.0, step=0.1, key="touch_contact_n")
-            c3.number_input("Stop at (N)", 1.0, 10.0, step=0.5, key="touch_stop_n")
+            c3.number_input("Stop at (N)", 0.5, 10.0, step=0.5, key="touch_stop_n",
+                            help="Each descent stops above this force (pen: 1.5 N, the pen's spring is soft). Must be "
+                                 "above 'Contact at'.")
             if ss.touch_tool == "eraser":
                 st.caption("Eraser on the robot: Yash's tcp_calibration_duster.py (descents at 2 mm/s, contact at "
                            "1 N), with these settings:")

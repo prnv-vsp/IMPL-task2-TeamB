@@ -11,7 +11,7 @@ from ..drawing.strokes import DEFAULT_PEN
 DEFAULTS = {
     # board (Board mode)
     "board_w": 450.0, "board_h": 300.0, "margin": 40.0, "marker_mm": 50.0, "auto_size": True, "size_meas": None,
-    "touch_speed_mm": 2.0, "touch_contact_n": 1.0, "touch_stop_n": 3.0, "touch_report": None, "touch_tool": "pen", "touch_job_tool": "pen",
+    "touch_speed_mm": 2.0, "touch_contact_n": 0.5, "touch_stop_n": 1.5, "touch_report": None, "touch_tool": "pen", "touch_job_tool": "pen",
     "eraser_cal_offset_mm": 40.0, "eraser_cal_below_mm": 30.0, "eraser_cal_stop_n": 10.0,
     "calib_T": None, "calib_T_eraser": None, "calib_source": None, "calib_warnings": [],
     # drawing (Drawing mode)
@@ -30,7 +30,7 @@ DEFAULTS = {
     "stand_method": "teach", "stand_slots": {}, "stand_source": None, "eraser_pose": None, "eraser_marker_base": None,
     "eraser_seen_from_m": None, "safe_pick": False,
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
-    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 9.0, "eraser_tip_mm": 40.4, "pen_tip_mm": 90.0,
+    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 9.0, "eraser_tip_mm": 40.4, "pen_tip_mm": 175.0,
     # robot (Robot mode)
     "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 0.5, "real_rot_gain_scale": 0.5, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
     "sim_use_real_controller": True, "sim_friction": 1.0,
@@ -84,6 +84,9 @@ def real_controller(ss) -> dict:
 # Old defaults replaced by values tested on the FR3: a session that is still open, or a setup file saved before,
 # still holds the old value; it is moved to the new one (a value someone changed on purpose is left alone).
 RAISED_DEFAULTS = {"position_max_force": (15.0, 20.0),     # 2026-11-30: erasing stopped at 15 N
+                   "pen_tip_mm": (90.0, 175.0),            # 2026-11-30: measured on the FR3
+                   "touch_stop_n": (3.0, 1.5),             # 2026-11-30: the pen touch pressed too hard
+                   "touch_contact_n": (1.0, 0.5),
                    "eraser_tip_mm": (31.0, 40.4),
                    "erase_force": (1.0, 10.0)}             # 2026-11-30: 1 N (impedance default) wiped nothing          # 2026-11-30: Yash's touch-off measured 40.4 mm
 
