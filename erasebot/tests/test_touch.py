@@ -66,5 +66,45 @@ class TouchTests(unittest.TestCase):
         self.assertTrue(all(h is None for h in plan.result().heights_mm))
 
 
+class TouchPoseControlTests(unittest.TestCase):
+    """Real robot: the touch runs through the robot's Cartesian pose controller loop (pose_runner); the plan sees
+    the force every tick, cuts each descent at the stop force and ends early, without jumps in the command."""
+
+    def test_touch_through_the_pose_loop(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).parent))
+        from test_pose_runner import FakeSession
+        from erasebot.robot.pose_runner import run_pose_control
+        g, b = BoardGeometry(width_mm=450, height_mm=300), TiltedBoard()
+        R0 = np.diag([1.0, -1.0, -1.0])
+        T0 = np.eye(4)
+        T0[:3, :3], T0[:3, 3] = R0, b.to_base(0.2, 0.15, 0.15)
+        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002)
+
+        class Board3mmLower(FakeSession):                        # stiff arm: the tool is where it was commanded
+            def readOnce(self):
+                s, d = super().readOnce()
+                f = 1000.0 * max(0.0, -0.003 - b.height(self.T[:3, 3]))
+                s.O_F_ext_hat_K = list(-b.normal * f) + [0.0, 0.0, 0.0]
+                return s, d
+
+        sess = Board3mmLower(T0)
+        reason, _ = run_pose_control(lambda: sess, plan, b.normal, 10.0, lambda: False, settle_s=0.3,
+                                     observe=plan.observe, finished=lambda: plan.done_at is not None)
+        self.assertEqual(reason, "done")
+        self.assertLess(sess.t, plan.duration - 5)               # descents cut at the stop force
+        res = plan.result()
+        for h in res.heights_mm:
+            self.assertIsNotNone(h)
+            self.assertAlmostEqual(h, -3.0, delta=0.15)
+        X = np.array(sess.cmds)
+        v = np.diff(X, axis=0) / 0.001
+        a = np.diff(v, axis=0) / 0.001
+        self.assertLess(np.linalg.norm(X[0] - T0[:3, 3]), 1e-4)
+        self.assertLess(np.linalg.norm(a, axis=1).max(), 5.0)    # Franka: 13 m/s^2
+        self.assertLess(np.linalg.norm(v[-1]), 1e-3)
+
+
 if __name__ == "__main__":
     unittest.main()

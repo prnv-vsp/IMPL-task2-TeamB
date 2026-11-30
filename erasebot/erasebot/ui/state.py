@@ -33,7 +33,7 @@ DEFAULTS = {
     # robot (Robot mode)
     "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 0.5, "real_rot_gain_scale": 0.5, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
     "sim_use_real_controller": True, "sim_friction": 1.0,
-    "control_mode": "impedance", "press_mm": 1.0, "position_max_force": 15.0, "position_corners": "smooth",
+    "control_mode": "position", "press_mm": 1.0, "position_max_force": 15.0, "position_corners": "smooth",
     "corner_cut_mm": 0.8,
     "rel_square_mm": 100.0, "rel_square_speed": 100.0, "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,

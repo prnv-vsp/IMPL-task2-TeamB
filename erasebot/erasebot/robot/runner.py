@@ -34,7 +34,8 @@ VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
 
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
-TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}      # pen: MEASURE; eraser: Pranav's DUSTER_PAD_BELOW_TCP
+TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}
+TOUCH_POSE_MAX_SPEED = 0.005  # m/s: touch descents in pose control start/stop without a ramp (a velocity step)      # pen: MEASURE; eraser: Pranav's DUSTER_PAD_BELOW_TCP
 
 
 def _corners(ms, extra) -> None:
@@ -111,6 +112,8 @@ class ImpedanceRunner:
             return self._run_home(job)
         if job.settings.extra.get("mode") == "pick":
             return self._run_pick(job)
+        if self.backend == "real" and job.settings.extra.get("mode") == "touch":
+            return self._run_touch_pose(job)
         if (self.backend == "real" and job.settings.extra.get("control_mode") == "position"
                 and job.settings.extra.get("mode") != "touch"):
             return self._run_position(job)
@@ -525,6 +528,87 @@ class ImpedanceRunner:
                 pass
             msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
             self._update(state="error", message=msg)
+            self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+
+    def _run_touch_pose(self, job: Job):
+        """Real robot, touch calibration with the robot's own Cartesian pose controller: straight, stiff moves (our
+        soft impedance spring + joint friction made the tool swing and lag on the way). Same TouchPlan, same contact
+        detection; it sees the force every tick and cuts each descent at the stop force."""
+        t_wall = time.time()
+        robot = None
+        try:
+            from .pose import recover_if_needed
+            from .pose_runner import as_T, run_pose_control
+            from .touch import TouchPlan
+            config = link.core()[0]
+            st = job.settings
+            tool = st.tool
+            board = link.board_for(job.board, "real", tool)
+            speed = float(st.extra.get("touch_speed", 0.002))
+            if speed > TOUCH_POSE_MAX_SPEED:
+                self._log(f"touch speed {speed * 1000:g} mm/s -> {TOUCH_POSE_MAX_SPEED * 1000:g} mm/s (the descent "
+                          "starts and stops without a ramp: faster is a jump in the commanded velocity)")
+                speed = TOUCH_POSE_MAX_SPEED
+            f_stop = float(st.extra.get("touch_stop_n", 3.0))
+            self._update(message="connecting to the robot (FCI)")
+            self._check_tool(job, tool, False)
+            link.franka_robot_class()
+            import pylibfranka as plf
+            robot = plf.Robot(st.robot_ip, plf.RealtimeConfig.kEnforce if link.realtime_kernel()
+                              else plf.RealtimeConfig.kIgnore)
+            robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
+                                         [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
+            robot.set_cartesian_impedance([3000.0, 3000.0, 3000.0, 300.0, 300.0, 300.0])
+            tip = TOOL_TIP_BELOW_TCP[tool] if TOOL_TIP_BELOW_TCP.get(tool) is not None else config.DUSTER_PAD_BELOW_TCP
+            NE_T_EE = np.eye(4)
+            NE_T_EE[2, 3] = tip
+            robot.set_EE(NE_T_EE.reshape(-1, order="F").tolist())          # O_T_EE = the tool tip / pad
+            recover_if_needed(robot, self._log)
+            T0 = as_T(robot.read_once().O_T_EE_c)
+            plan = TouchPlan(job.board, board, T0[:3, 3], T0[:3, :3], speed=speed,
+                             f_contact=float(st.extra.get("touch_contact_n", 1.0)), f_stop=f_stop)
+            max_force = max(3 * f_stop, 10.0)
+            self.result = None
+            self._log(f"touch calibration, {len(plan.targets)} points, {tool} ({tip * 1000:.0f} mm below the hand TCP), "
+                      f"POSE control (straight moves), {speed * 1000:g} mm/s, stop at {f_stop:g} N, "
+                      f"safety stop {max_force:g} N")
+            self._update(message="moving to the first point", forces=[])
+
+            def on_status(t, tau, Tm, f_rel, stopping):
+                k = plan.current_target(tau)
+                got = sum(c is not None for c in plan.contacts)
+                msg = (f"touching {plan.targets[k][0]} ({got} contacts so far)" if k >= 0
+                       else f"moving ({got}/{len(plan.targets)} contacts)") + (" (stopping)" if stopping else "")
+                x, y, h = _ui_xyh(job.board, board, Tm[:3, 3])
+                with self._lock:
+                    fh = self._status.forces
+                    fh.append((round(t, 3), round(max(f_rel, 0.0), 2)))
+                    while fh and fh[0][0] < t - FORCE_HISTORY_S:
+                        fh.pop(0)
+                self._update(progress=min(tau / plan.duration, 1.0), tool_xy_mm=(x, y), tool_down=h < 0.001,
+                             force_n=max(f_rel, 0.0), message=msg)
+
+            reason, _ = run_pose_control(
+                lambda: robot.start_cartesian_pose_control(plf.ControllerMode.CartesianImpedance),
+                plan, board.normal, max_force, self._stop.is_set, on_status, settle_s=0.3,
+                observe=plan.observe, finished=lambda: plan.done_at is not None)
+            self.result = plan.result()
+            got = sum(c is not None for c in plan.contacts)
+            for name, h, fm in zip(*[plan.result().names, plan.result().heights_mm, plan.fmax]):
+                self._log(f"{name}: " + ("no contact" if h is None else f"{h:+.2f} mm") + f", max {fm:.1f} N")
+            state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
+            self._update(state=state, progress=1.0 if state == "done" else self._status.progress, tool_down=False,
+                         message=f"{reason}, {got}/{len(plan.targets)} contacts ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {reason}")
+        except Exception as exc:
+            why = ""
+            try:
+                from .pose import errors_text
+                why = errors_text(robot.read_once().last_motion_errors) if robot is not None else ""
+            except Exception:
+                pass
+            msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
+            self._update(state="error", tool_down=False, message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
 
     def _run_position(self, job: Job):

@@ -118,7 +118,8 @@ def page(st):
                  help="Impedance: our 1 kHz loop pulls the tool to the path with a spring and pushes with the set "
                       "force. Position: the robot's own Cartesian pose controller follows the path stiffly (no lag, "
                       "no stick-slip), the tool goes the press depth into the board and the pen spring makes the "
-                      "force, as in the drawing assignment. The touch calibration always uses impedance.")
+                      "force, as in the drawing assignment. The touch calibration on the robot always uses the robot's pose "
+                      "controller (straight moves).")
         if ss.control_mode == "position":
             c1, c2 = st.columns(2)
             c1.number_input("Press depth (mm)", 0.0, 5.0, step=0.5, key="press_mm",

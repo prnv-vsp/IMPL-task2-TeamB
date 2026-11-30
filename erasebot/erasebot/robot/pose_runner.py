@@ -46,13 +46,16 @@ class TimeScaler:
         return self.tau, done
 
 
-def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_status=None, settle_s=0.5):
+def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_status=None, settle_s=0.5,
+                     observe=None, finished=None):
     """Execute `plan` (plan(t) -> pos, R, push) through a Cartesian pose control session.
 
     ctrl_start(): starts the session, returns the libfranka control object (readOnce / writeOnce).
     normal: board normal (base frame) for the force check, or None.
     stop_requested(): True when the user wants to stop.
     on_status(t, plan_t, state, f_normal, stopping): called every 20 ticks.
+    observe(plan_t, tool_pos, f_normal_raw): every tick, before the command (a plan that reacts to the force, e.g.
+    touch.TouchPlan); finished(): True ends the motion there (the plan must be at rest then).
     Returns (reason, log dict with t, pos, target, f).
     """
     import pylibfranka as plf
@@ -80,7 +83,11 @@ def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_sta
             elif base is not None and f_rel > max_force:
                 reason = f"FORCE STOP: {f_rel:.1f} N along the board normal > {max_force:g} N"
                 clock.stop(t)
+        if observe is not None:
+            observe(clock.tau, as_T(state.O_T_EE)[:3, 3], f_n)
         tau, done = clock.step(t, dt)
+        if finished is not None and finished():
+            done = True
         pos, R, _ = plan(min(tau, plan.duration))
         T = np.eye(4)
         T[:3, :3], T[:3, 3] = R, pos
