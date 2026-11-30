@@ -151,10 +151,8 @@ def wipe(arm, strokes, n, d, pad_offset, a):
         st['t'] = t
         k = st['k']
         pts, (segs, t_path) = strokes[k], plans[k]
-        # pad centre / pen tip from the joint angles with our model (arm.model was built with pad_offset). NOT from
-        # O_T_EE: the robot's end-effector frame can be set elsewhere (the EraseBot UI's set_EE leaves it 90 mm
-        # below the hand TCP on the lab robot)
-        p = arm.model.tip_pose(np.array(state.q)).translation
+        T = np.array(state.O_T_EE).reshape(4, 4, order='F')   # hand TCP (Desk: Franka Hand)
+        p = T[:3, 3] + T[:3, 2] * pad_offset                  # pad centre / pen tip
         h = n @ p + d                                          # its height above the touched plane
         if st['ref'] is None:
             st['ref'], st['depth'] = p.copy(), -h
