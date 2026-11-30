@@ -54,6 +54,11 @@ def main():
                     help="libfranka's collision thresholds: contact above this, reflex stop above this + 5 N")
     ap.add_argument('--speed', type=float, default=0.002, help='descent speed [m/s]; slower = smaller impact force')
     ap.add_argument('--joint-speed', type=float, default=0.15, help='fastest joint for the moves between points [rad/s]')
+    ap.add_argument('--start-above', type=float, default=0.10,
+                    help='start each descent this far above the camera plane [m]; it then goes down until it '
+                         'feels the board, so the camera plane height and the pad length need not be right')
+    ap.add_argument('--max-below', type=float, default=0.06,
+                    help='give up this far below the camera plane without contact [m]')
     ap.add_argument('--plane-shift', type=float, default=0.0,
                     help='raise the PLANNED board plane by this much along its normal [m], e.g. 0.035 when the '
                          'contacts come out ~+30 mm from the camera plane (the camera plane is too low)')
@@ -71,6 +76,11 @@ def main():
 
     if args.yes and args.ip != 'fake':
         sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
+
+    if not 0.03 <= args.start_above <= 0.20 or not 0.0 <= args.max_below <= 0.10:
+        sys.exit('need 0.03 <= --start-above <= 0.20 m and 0 <= --max-below <= 0.10 m')
+    tc.APPROACH, tc.OVERTRAVEL = args.start_above, args.max_below   # descent: start high, stop on the force
+    tc.TRAVEL = max(tc.TRAVEL, args.start_above + 0.03)             # moves between points stay above it
 
     corners, n, d = tc.load_board(args.board)
     if not -0.02 <= args.plane_shift <= 0.06:
@@ -105,11 +115,13 @@ def main():
         f_peak = float(np.max(F - base))
         if hit is None or f_peak <= args.stop_force:                 # did not stop on force
             arm.move_joints(q_up, args.joint_speed / 3)
-            sys.exit(f'{name}: no contact within {tc.OVERTRAVEL*1e3:.0f} mm past the camera plane. '
-                     'Is the duster in the gripper, the board where the camera said, --pad-offset right?')
+            sys.exit(f'{name}: no contact down to {tc.OVERTRAVEL*1e3:.0f} mm below the camera plane. '
+                     'Is the duster in the gripper? Board even lower: raise --max-below.')
         c = pad0 - n * hit[0]
         contacts.append(c)
         log.append((name, c, base, f_peak))
+        if hit[1] == 0:
+            sys.exit(f'{name}: already pressing at the start of the descent: raise --start-above')
         print(f'  {name:9s} contact at {np.round(c, 4).tolist()}  ({(n @ c + d)*1e3:+.2f} mm from the camera plane; '
               f'peak {f_peak:.1f} N; in-air force {base:.2f} N)')
         arm.move_joints(q_up, args.joint_speed / 3)
