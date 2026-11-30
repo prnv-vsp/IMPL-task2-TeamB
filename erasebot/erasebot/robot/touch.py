@@ -64,7 +64,8 @@ class TouchResult:
 
 class TouchPlan:
     def __init__(self, geometry: BoardGeometry, board, start_pos, R_start, speed=0.002, travel=0.15,
-                 f_contact=1.0, f_stop=3.0):
+                 f_contact=1.0, f_stop=3.0, near=0.03):
+        """near: m/s average for the last move down (HOVER -> APPROACH) before each descent."""
         self.board, self.speed, self.f_contact, self.f_stop = board, speed, f_contact, f_stop
         self.R0 = np.asarray(R_start, float)
         self.R1 = board.tool_rotation(self.R0)
@@ -97,7 +98,7 @@ class TouchPlan:
         move(B(first, 0.10), travel, 1.5)
         for k, (_, xy) in enumerate(self.targets):
             move(B(xy, HOVER), travel)
-            move(B(xy, APPROACH), 0.03)
+            move(B(xy, APPROACH), near)
             end = B(xy, -(OVERTRAVEL + LAG_ALLOWANCE))
             segs.append(_Seg(pos, end, (APPROACH + OVERTRAVEL + LAG_ALLOWANCE) / speed, "descend", k))
             pos = end
@@ -113,6 +114,7 @@ class TouchPlan:
         self._finished: set[int] = set()
         self._air: dict[int, list] = {}
         self._base: dict[int, float] = {}
+        self._move_base: dict[int, float] = {}
 
     def _retime(self, from_index=0, start=None):
         if from_index == 0:
@@ -208,6 +210,29 @@ class TouchPlan:
         if s.kind != "descend" or s.target not in self._base:
             return None
         return float(f_normal) - self._base[s.target]
+
+    def safety(self, t, f_normal, descent_limit, move_limit):
+        """Reason to stop now, or None. In a descent: the force above its in-air value > descent_limit (the plan
+        itself stops at f_stop). In a move (not the first one, which turns the hand and comes from far): the force
+        above its value at the start of the move > move_limit: the tool hit something, e.g. the board because the
+        tool is longer than set. The arm's force estimate is off by several N while it moves fast or turns, so
+        nothing is compared with the value at the very start."""
+        i = self._index(t)
+        s = self.segs[i]
+        if s.kind == "descend":
+            e = self.excess_force(t, f_normal)
+            if e is not None and e > descent_limit:
+                return f"{e:.1f} N above the in-air value while touching {self.targets[s.target][0]} " \
+                       f"(> {descent_limit:g} N)"
+            return None
+        if i == 0:
+            return None
+        base = self._move_base.setdefault(i, float(f_normal))
+        if f_normal - base > move_limit:
+            return (f"the force rose {f_normal - base:.1f} N during a move in the air (> {move_limit:g} N): the tool "
+                    "hit something. Eraser / pen longer than set (tool length)? Or the board higher than the camera "
+                    "calibration says?")
+        return None
 
     def result(self) -> TouchResult:
         h = [None if c is None else float(self.board.height(c) * 1000) for c in self.contacts]

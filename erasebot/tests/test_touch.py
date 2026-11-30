@@ -93,7 +93,7 @@ class TouchPoseControlTests(unittest.TestCase):
         sess = Board3mmLower(T0)
         reason, _ = run_pose_control(lambda: sess, plan, b.normal, 10.0, lambda: False, settle_s=0.3,
                                      observe=plan.observe, finished=lambda: plan.done_at is not None,
-                                     force_check=plan.excess_force)       # as the runner does
+                                     force_check=lambda tau, f: plan.safety(tau, f, 10.0, 4.0))   # as the runner
         self.assertEqual(reason, "done")
         self.assertLess(sess.t, plan.duration - 5)               # descents cut at the stop force
         res = plan.result()
@@ -120,6 +120,35 @@ class TouchPoseControlTests(unittest.TestCase):
         self.assertAlmostEqual(plan.excess_force(t, 0.4), 0.0, places=6)
         self.assertGreater(plan.excess_force(t, 12.4), 10.0)
         self.assertIsNone(plan.excess_force(0.5, 30.0))           # in the air: no check
+        self.assertIn("touching", plan.safety(t, 12.4, 10.0, 4.0))
+
+    def test_tool_longer_than_set_stops_in_the_air(self):
+        """The pad hits the board 25 mm higher than expected: during the move down to the descent start, the
+        force rises and the move stops long before a reflex."""
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).parent))
+        from test_pose_runner import FakeSession
+        from erasebot.robot.pose_runner import run_pose_control
+        g, b = BoardGeometry(width_mm=450, height_mm=300), TiltedBoard()
+        R0 = np.diag([1.0, -1.0, -1.0])
+        T0 = np.eye(4)
+        T0[:3, :3], T0[:3, 3] = R0, b.to_base(0.2, 0.15, 0.15)
+        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002, travel=0.05)
+
+        class LongTool(FakeSession):
+            def readOnce(self):
+                s, d = super().readOnce()
+                f = 3000.0 * max(0.0, 0.040 - b.height(self.T[:3, 3]))   # the board 40 mm "higher"
+                s.O_F_ext_hat_K = list(-b.normal * f) + [0.0, 0.0, 0.0]
+                return s, d
+
+        sess = LongTool(T0)
+        reason, log = run_pose_control(lambda: sess, plan, b.normal, 10.0, lambda: False, settle_s=0.3,
+                                       observe=plan.observe, finished=lambda: plan.done_at is not None,
+                                       force_check=lambda tau, f: plan.safety(tau, f, 10.0, 4.0))
+        self.assertIn("during a move", reason)
+        self.assertLess(log["f"].max() if len(log["f"]) else 0.0, 20.0)
 
 
 if __name__ == "__main__":

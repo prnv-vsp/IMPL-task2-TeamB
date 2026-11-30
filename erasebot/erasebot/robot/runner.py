@@ -34,9 +34,22 @@ VIEW_SIZE = (480, 720)        # height, width of the 3D view
 PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated board)
 
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
+# pen: MEASURE; eraser: the UI's "Eraser pad below the hand TCP" (job extra eraser_tip_mm), else Pranav's CAD duster
 TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}
 TOUCH_POSE_MAX_SPEED = 0.005  # m/s: touch descents in pose control start/stop without a ramp (a velocity step)
-TOUCH_POSE_TRAVEL = 0.05      # m/s average between the touch points (min-jerk peak ~0.09 m/s)      # pen: MEASURE; eraser: Pranav's DUSTER_PAD_BELOW_TCP
+TOUCH_POSE_TRAVEL = 0.05      # m/s average between the touch points (min-jerk peak ~0.09 m/s)
+TOUCH_POSE_NEAR = 0.01       # m/s average for the move down to where the descent starts (a too long tool hits there)
+TOUCH_MOVE_STOP_N = 4.0       # N: touch, a move in the air stops if the force rises this much (the tool hit something)
+TOUCH_DESCENT_STOP_N = 10.0   # N: touch, safety stop in a descent above its in-air value (the plan stops at 3 N)
+
+
+def tool_tip(tool: str, extra: dict) -> float:
+    """Tool tip / eraser pad below the Franka Hand TCP on the real robot (m)."""
+    if tool == "eraser":
+        if extra.get("eraser_tip_mm"):
+            return float(extra["eraser_tip_mm"]) / 1000
+        return float(link.core()[0].DUSTER_PAD_BELOW_TCP)
+    return TOOL_TIP_BELOW_TCP["pen"]
 
 
 def _corners(ms, extra) -> None:
@@ -560,20 +573,20 @@ class ImpedanceRunner:
             robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
                                          [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
             robot.set_cartesian_impedance([3000.0, 3000.0, 3000.0, 300.0, 300.0, 300.0])
-            tip = TOOL_TIP_BELOW_TCP[tool] if TOOL_TIP_BELOW_TCP.get(tool) is not None else config.DUSTER_PAD_BELOW_TCP
+            tip = tool_tip(tool, st.extra)
             NE_T_EE = np.eye(4)
             NE_T_EE[2, 3] = tip
             robot.set_EE(NE_T_EE.reshape(-1, order="F").tolist())          # O_T_EE = the tool tip / pad
             recover_if_needed(robot, self._log)
             T0 = as_T(robot.read_once().O_T_EE_c)
-            plan = TouchPlan(job.board, board, T0[:3, 3], T0[:3, :3], speed=speed, travel=TOUCH_POSE_TRAVEL,
+            plan = TouchPlan(job.board, board, T0[:3, 3], T0[:3, :3], speed=speed, travel=TOUCH_POSE_TRAVEL, near=TOUCH_POSE_NEAR,
                              f_contact=float(st.extra.get("touch_contact_n", 1.0)), f_stop=f_stop)
-            max_force = max(3 * f_stop, 10.0)
+            max_force = max(3 * f_stop, TOUCH_DESCENT_STOP_N)
             self.result = None
             self._log(f"touch calibration, {len(plan.targets)} points, {tool} ({tip * 1000:.0f} mm below the hand TCP), "
                       f"POSE control (straight moves, {TOUCH_POSE_TRAVEL * 1000:g} mm/s in the air), descent "
                       f"{speed * 1000:g} mm/s, stop at {f_stop:g} N, safety stop {max_force:g} N above the in-air "
-                      "value during the descents")
+                      f"value during the descents, {TOUCH_MOVE_STOP_N:g} N during the moves")
             self._update(message="moving to the first point", forces=[])
 
             def on_status(t, tau, Tm, f_rel, stopping):
@@ -593,7 +606,7 @@ class ImpedanceRunner:
             reason, _ = run_pose_control(
                 lambda: robot.start_cartesian_pose_control(plf.ControllerMode.CartesianImpedance),
                 plan, board.normal, max_force, self._stop.is_set, on_status, settle_s=0.3,
-                observe=plan.observe, finished=lambda: plan.done_at is not None, force_check=plan.excess_force)
+                observe=plan.observe, finished=lambda: plan.done_at is not None, force_check=lambda tau, f: plan.safety(tau, f, max_force, TOUCH_MOVE_STOP_N))
             self.result = plan.result()
             got = sum(c is not None for c in plan.contacts)
             for name, h, fm in zip(*[plan.result().names, plan.result().heights_mm, plan.fmax]):
@@ -648,7 +661,7 @@ class ImpedanceRunner:
             # Franka's internal Cartesian stiffness for the pose controller: 3000 N/m (as move_x.py), so pressing the
             # tool 1 mm into a rigid board costs at most ~3 N even without the pen holder's spring
             robot.set_cartesian_impedance([3000.0, 3000.0, 3000.0, 300.0, 300.0, 300.0])
-            tip = TOOL_TIP_BELOW_TCP[tool] if TOOL_TIP_BELOW_TCP[tool] is not None else config.DUSTER_PAD_BELOW_TCP
+            tip = tool_tip(tool, st.extra)
             NE_T_EE = np.eye(4)
             NE_T_EE[2, 3] = tip
             robot.set_EE(NE_T_EE.reshape(-1, order="F").tolist())     # O_T_EE = the tool tip
@@ -737,11 +750,11 @@ class ImpedanceRunner:
         robot = FrankaRobot(job.settings.robot_ip)
         from .pose import recover_if_needed
         recover_if_needed(robot.robot, self._log)
-        tip = TOOL_TIP_BELOW_TCP[tool]
-        if tip is not None:                       # his FrankaRobot sets the duster pad as EE: switch to the pen tip
-            T = np.eye(4)
-            T[2, 3] = tip
-            robot.robot.set_EE(np.asarray(T, float).reshape(-1, order="F").tolist())
+        tip = tool_tip(tool, job.settings.extra)  # his FrankaRobot sets the CAD duster pad as EE: the real tool's
+        T = np.eye(4)
+        T[2, 3] = tip
+        robot.robot.set_EE(np.asarray(T, float).reshape(-1, order="F").tolist())
+        self._log(f"{tool} tip {tip * 1000:.0f} mm below the hand TCP")
         return robot
 
 

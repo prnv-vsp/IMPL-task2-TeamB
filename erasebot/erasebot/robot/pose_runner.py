@@ -56,8 +56,8 @@ def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_sta
     on_status(t, plan_t, state, f_normal, stopping): called every 20 ticks.
     observe(plan_t, tool_pos, f_normal_raw): every tick, before the command (a plan that reacts to the force, e.g.
     touch.TouchPlan); finished(): True ends the motion there (the plan must be at rest then).
-    force_check(plan_t, f_normal_raw) -> force to compare with max_force, or None (no check now); replaces the
-    check against the value of the first 0.3 s.
+    force_check(plan_t, f_normal_raw) -> None, or the reason to stop (text); replaces the check of max_force against
+    the value of the first 0.3 s.
     Returns (reason, log dict with t, pos, target, f).
     """
     import pylibfranka as plf
@@ -83,10 +83,13 @@ def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_sta
                 reason = "stopped by the user"
                 clock.stop(t)
             else:
-                f_chk = (force_check(clock.tau, f_n) if force_check is not None
-                         else (f_rel if base is not None else None))
-                if f_chk is not None and f_chk > max_force:
-                    reason = f"FORCE STOP: {f_chk:.1f} N along the board normal > {max_force:g} N"
+                if force_check is not None:
+                    why = force_check(clock.tau, f_n)
+                    if why:
+                        reason = f"FORCE STOP: {why}"
+                        clock.stop(t)
+                elif base is not None and f_rel > max_force:
+                    reason = f"FORCE STOP: {f_rel:.1f} N along the board normal > {max_force:g} N"
                     clock.stop(t)
         if observe is not None:
             observe(clock.tau, as_T(state.O_T_EE)[:3, 3], f_n)

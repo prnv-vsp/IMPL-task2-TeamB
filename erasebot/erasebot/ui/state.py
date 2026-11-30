@@ -29,7 +29,7 @@ DEFAULTS = {
     "stand_method": "teach", "stand_slots": {}, "stand_source": None, "eraser_pose": None, "eraser_marker_base": None,
     "eraser_seen_from_m": None, "safe_pick": False,
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
-    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 9.0,
+    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 9.0, "eraser_tip_mm": 31.0,
     # robot (Robot mode)
     "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 0.5, "real_rot_gain_scale": 0.5, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
     "sim_use_real_controller": True, "sim_friction": 1.0,
@@ -47,7 +47,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_m
         "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
         "approach_mm", "grip_tool", "dry_run", "dry_height_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s",
         "rel_square_mm", "rel_square_speed", "sim_use_real_controller", "sim_friction", "control_mode", "press_mm",
-        "position_max_force", "position_corners", "corner_cut_mm", "safe_relative", "safe_home", "safe_pick", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
+        "position_max_force", "position_corners", "corner_cut_mm", "safe_relative", "safe_home", "safe_pick", "eraser_tip_mm", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
         "slot_1", "slot_2", "slot_3", "slot_4", "pen_marker_id", "pen_marker_mm",
         "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_marker_id", "stand_marker_mm",
         "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm", "stand_grasp_h_mm", "pen_grasp_below_mm",
@@ -61,7 +61,7 @@ SETUP_FIELDS = ("board_w", "board_h", "margin", "marker_mm", "calib_T", "calib_T
                 "eraser_marker_id", "eraser_marker_mm", "stand_method", "stand_slots", "stand_source",
                 "stand_marker_id", "stand_marker_mm", "stand_pitch_mm", "stand_first_x_mm", "stand_first_y_mm",
                 "stand_grasp_h_mm", "pen_grasp_below_mm", "eraser_grasp_below_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale",
-                "real_settle_s", "control_mode", "press_mm", "position_max_force", "position_corners", "corner_cut_mm", "sim_backend", "sim_speed", "cam_fps",
+                "real_settle_s", "eraser_tip_mm", "control_mode", "press_mm", "position_max_force", "position_corners", "corner_cut_mm", "sim_backend", "sim_speed", "cam_fps",
                 "robot_ip",
                 "camera_source")
 
@@ -76,7 +76,7 @@ def real_controller(ss) -> dict:
             "sim_use_real_controller": bool(ss.sim_use_real_controller), "sim_friction": float(ss.sim_friction),
             "control_mode": ss.control_mode, "press_mm": float(ss.press_mm),
             "position_max_force": float(ss.position_max_force), "position_corners": ss.position_corners,
-            "corner_cut_mm": float(ss.corner_cut_mm)}
+            "corner_cut_mm": float(ss.corner_cut_mm), "eraser_tip_mm": float(ss.eraser_tip_mm)}
 
 
 def init(ss) -> None:

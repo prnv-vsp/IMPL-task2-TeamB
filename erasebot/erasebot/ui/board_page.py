@@ -431,6 +431,9 @@ def _touch_card(st, board):
                    "eraser's for erasing.")
         st.radio("Tool", ["pen", "eraser"], key="touch_tool", horizontal=True,
                  format_func={"pen": "Pen", "eraser": "Eraser"}.get)
+        if ss.touch_tool == "eraser":
+            st.number_input("Eraser pad below the hand TCP (mm)", 10.0, 250.0, step=1.0, key="eraser_tip_mm",
+                            help="Measure with a ruler: from the hand TCP (the middle between the fingertips' inner faces, at their tip) down to the eraser pad face. Too short and the pad hits the board while the robot thinks it is still above it (CAD duster: 31 mm).")
         with st.expander("Settings"):
             c1, c2, c3 = st.columns(3)
             c1.number_input("Speed (mm/s)", 1.0, 20.0, step=1.0, key="touch_speed_mm")
