@@ -315,6 +315,8 @@ class FrankaArm:
     def descend(self, line, n, speed, f_stop, s_max, show):
         st = {'stop_t': None, 's': [], 'F': [], 'air': []}
         RAMP, BRAKE = 0.5, 0.2                                   # s: speed up / brake ramps
+        HOLD = 0.3                                               # s: zero-velocity hold, arm settles after the joint move
+        A_MAX = speed / 0.15                                     # m/s^2: hard limit on the commanded acceleration
 
         def step(state, t):
             T = np.array(state.O_T_EE).reshape(4, 4, order='F')   # libfranka: column-major
@@ -330,11 +332,17 @@ class FrankaArm:
             if st['stop_t'] is None and (F - base > f_stop or s > s_max):   # STOPPER
                 st['stop_t'] = t
             if st['stop_t'] is None:
-                v = speed * min(t / RAMP, 1.0)
+                v_t = speed * min(max(t - HOLD, 0.0) / RAMP, 1.0)
             else:
-                v = speed * max(0.0, 1.0 - (t - st['stop_t']) / BRAKE)
+                v_t = speed * max(0.0, 1.0 - (t - st['stop_t']) / BRAKE)
+            # rate-limit what is really sent, so a late cycle or a force jump never steps the velocity
+            dt = min(t - st.get('t_prev', t), 0.005)
+            st['t_prev'] = t
+            v = st.get('v', 0.0)
+            v += float(np.clip(v_t - v, -A_MAX * dt, A_MAX * dt))
+            st['v'] = v
             cmd = self.fr.CartesianVelocities(list(-n * v) + [0.0, 0.0, 0.0])
-            cmd.motion_finished = st['stop_t'] is not None and t - st['stop_t'] >= BRAKE
+            cmd.motion_finished = st['stop_t'] is not None and t - st['stop_t'] >= BRAKE and v <= 1e-9
             return cmd
         self._run(lambda: self.robot.start_cartesian_velocity_control(self.fr.ControllerMode.CartesianImpedance), step)
         s, F = np.array(st['s']), np.array(st['F'])
