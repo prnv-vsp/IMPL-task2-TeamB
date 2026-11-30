@@ -200,6 +200,36 @@ With 1000 N/m along the board, the pad was up to 6 mm off the plan at the turns 
 specks. In the sim the pad also stick-slips (contact lost in ~27 % of the 5 ms samples).
 Watch for chatter on the real board.
 
+## Erase in one go, at least 10 N (`erase_board.py`)
+
+One script, duster in the gripper: home (the board file's master view) → picture → occupancy map → erase plan →
+wipe → back home, new picture, wipe what is left (up to `--passes`, 3) → report.
+
+The wipe is the force method of `test_duster_force.py`, for whole strokes:
+- force law on the Cartesian velocity, `v_down = gain × (target − F)`; target = `--min-force` (10 N) +
+  `--force-margin` (2 N), because the lab slide at a 10 N target swung 9.4–12.9 N;
+- the pad follows the stroke with feedback on where it **really** is (friction holds it back);
+- the pad never stops on the board: corners rounded (12 mm), constant speed (20 mm/s), speed-up and slow-down
+  only at the stroke ends. A pad that stops sticks, then jumps free, and the force collapses;
+- stiffer into the board than the lab test (2000 N/m, gain 0.001: time constant 0.5 s instead of 2 s), so a
+  dip when the joints reverse at a turn is caught faster;
+- pad position from the joint angles with our model, not `O_T_EE`.
+
+Stops (and lifts) above target + 8 N, if the pad is 15 mm below the duster plane, or if there is no contact
+10 mm past it. Robot reflex 25 N (stop at 30 N). Prints per stroke: force mean / min / max and the share of the
+time below 10 N; saves the samples (`samples_pass<k>_stroke<j>.npz`), maps and plans in `--out` (`erase_run/`).
+
+```bash
+python3 erase_board.py --ip 172.16.0.2 --board ../erasebot/config/board_calibration.local.yaml \
+    --duster duster_calibration.yaml --plan-only          # first: home, picture, map, plan; nothing touched
+python3 erase_board.py --ip 172.16.0.2 --board ../erasebot/config/board_calibration.local.yaml \
+    --duster duster_calibration.yaml                      # then erase (asks before moving and before touching)
+```
+
+MuJoCo ("IMPL" on the sim board: 33 cells, one 859 mm stroke, clean after one pass, 46 s): force mean 11.9 N,
+max 16.5 N, below 10 N 3 % of the time, in two ~0.4 s dips (down to ~4 N) where the joints reverse at the left
+U-turns. Check the real robot's numbers on the first run.
+
 ## Tool station: pick and place (`pick_place.py`)
 
 The pen and the duster stand beside the base (sim: +y side, the board is on -y): the pen tip-down
@@ -301,6 +331,7 @@ steps passed in 215 s. Pen length estimate 151.2 mm (true 150). IMPL drawn at 2.
 | `force_display.py` | Live 6-axis force of the tool tip on the board (window + CSV); used by `draw.py` |
 | `tests/sim_demo.py` | Random setup + `run_all.py` on MuJoCo, recorded as a video (`impedance_sim/sim_recorder.py`) |
 | `run_all.py` | The whole job in order (board, pen, draw, map, duster, erase, tools back) |
+| `erase_board.py` | One go: home, picture, map, plan, erase at ≥ 10 N (force law + pad position feedback), look again |
 | `erase.py` | Wipes the map's ink cells: joint moves in the air, FR3 Cartesian impedance + force loop on the board |
 | `tests/mujoco_fake/` | Fake pylibfranka on MuJoCo (joint position + Cartesian velocity modes) for every script here |
 | `tests/test_occ_map.py` | `occ_map` vs. the true ink on the sim board |
