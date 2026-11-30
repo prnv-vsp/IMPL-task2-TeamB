@@ -58,8 +58,8 @@ def main():
                     help='start each descent this far above the camera plane [m]; it then goes down until it '
                          'feels the board, so the camera plane height and the pad length need not be right')
     ap.add_argument('--near', type=float, default=0.015,
-                    help='after the first contact, the other descents start this far above the height it found '
-                         'and may go this far past it [m]')
+                    help='after the first contact, the other descents start this far above the plane estimated '
+                         'from the contacts so far, then go down until the stop force [m]')
     ap.add_argument('--max-below', type=float, default=0.06,
                     help='give up this far below the camera plane without contact [m]')
     ap.add_argument('--plane-shift', type=float, default=0.0,
@@ -111,15 +111,19 @@ def main():
              ).strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
 
-    h_board = None                                                   # board height found by the first contact
     for name, p, q_up, q_app, line in plan:
-        s_max = tc.APPROACH + tc.OVERTRAVEL
-        if h_board is not None:                                      # start --near above the board, not 100 mm
-            h0 = h_board + args.near
-            if -tc.OVERTRAVEL <= h0 - 2 * args.near and h0 <= tc.APPROACH:   # inside the range checked above
-                q_near = model.ik(p + n * h0, -n, q_app)
-                if q_near is not None:
-                    q_app, s_max = q_near, 2 * args.near
+        s_max = tc.APPROACH + tc.OVERTRAVEL                         # first point: from --start-above down
+        if contacts:                                                 # estimated plane from the contacts so far
+            Ck = np.array(contacts)
+            if len(Ck) >= 3:                                         # fitted plane: picks up the real tilt
+                nk, dk = tc.fit_plane(Ck, n)
+                h_est = -(nk @ p + dk) / (nk @ n)                    # its height above p (p is on the camera plane)
+            else:                                                    # parallel to the camera plane, mean height
+                h_est = float(np.mean(Ck @ n + d))
+            h0 = min(h_est + args.near, tc.APPROACH)                 # start --near above it ...
+            q_near = model.ik(p + n * h0, -n, q_app)
+            if q_near is not None:
+                q_app, s_max = q_near, h0 + tc.OVERTRAVEL            # ... and go until the stop force (or the floor)
         print(f'  {name}: moving above it ...', flush=True)
         arm.move_joints(q_up, args.joint_speed)
         arm.move_joints(q_app, args.joint_speed / 3)
@@ -140,8 +144,6 @@ def main():
         if hit[1] == 0:
             sys.exit(f'{name}: already pressing at the start of the descent: raise --start-above (first point) '
                      'or --near (the others; the board is tilted more than the camera says)')
-        if h_board is None:
-            h_board = float(n @ c + d)
         print(f'  {name:9s} contact at {np.round(c, 4).tolist()}  ({(n @ c + d)*1e3:+.2f} mm from the camera plane; '
               f'peak {f_peak:.1f} N; in-air force {base:.2f} N)')
         arm.move_joints(q_up, args.joint_speed / 3)
