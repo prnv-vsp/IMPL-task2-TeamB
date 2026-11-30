@@ -358,6 +358,19 @@ def _eraser_calib_start(ss):
                       "Touch calibration, eraser (robot, Yash's tcp_calibration_duster.py)")
 
 
+def _load_last_eraser_calib(ss):
+    import yaml
+    from .. import calibration
+    try:
+        data = yaml.safe_load(calibration.CONFIG.with_name(ERASER_CALIB_OUT).read_text())
+        ss.touch_report = _eraser_calib_report({"eraser_calib": data})
+    except Exception as exc:
+        ss.msg = ("error", f"Could not read the last eraser calibration: {exc}")
+        return
+    ss.msg = ("success", f"Last eraser calibration loaded ({data.get('stamp')}): press 'Use the touched plane for "
+                         "erasing' to erase on it.")
+
+
 def _eraser_calib_report(res: dict) -> dict:
     """Yash's duster_calibration yaml -> the UI's touch report (heights against the plane it was given)."""
     c = res["eraser_calib"]
@@ -524,6 +537,17 @@ def _touch_card(st, board):
                       args=(ss,) if ss.touch_tool == "eraser" else (ss, True),
                       help="Eraser: Yash's calibration/tcp_calibration_duster.py (as on the command line); "
                            "pen: the UI's touch calibration.")
+        last = calibration.CONFIG.with_name(ERASER_CALIB_OUT)
+        if ss.touch_tool == "eraser" and last.exists():
+            try:
+                last_stamp = (yaml.safe_load(last.read_text()) or {}).get("stamp", "?")
+            except Exception:
+                last_stamp = None
+            if last_stamp:
+                st.button(f"Load the last eraser calibration ({last_stamp})", on_click=_load_last_eraser_calib,
+                          args=(ss,), width="stretch",
+                          help="The result of the last 'Touch on the robot' with the eraser (Yash's script), without "
+                               "touching again. Then: Use the touched plane for erasing.")
         rep = ss.get("touch_report")
         if rep:
             rows = [f"{n}: " + ("no contact" if h is None else f"{h:+.2f} mm above the camera plane")

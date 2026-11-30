@@ -61,6 +61,15 @@ def tool_tip(tool: str, extra: dict) -> float:
 ERASER_DESCENT_SCALE = 0.5      # eraser: down to the board at half the speed (vertical moves and the final creep)
 
 
+def _need_eraser_plane(job, dry) -> None:
+    """Erasing on the robot needs the plane the eraser touched: on the camera / pen plane the pad meets the board
+    tens of mm early (lab PC 2026-11-30: 34 mm, force stop at 20 N)."""
+    if not dry and job.board.T_base_drawing_eraser is None:
+        raise RuntimeError("Not started: no eraser plane. Calibrate the eraser (Board -> Touch calibration -> Eraser "
+                           "-> Touch on the robot, or 'Load the last eraser calibration') and press 'Use the touched "
+                           "plane for erasing'.")
+
+
 def _reset_ee(robot) -> None:
     """EE back to the hand TCP (Desk's "Franka Hand"): our jobs set it to the pen tip / eraser pad, and it stays set
     in the robot after the job; Yash's scripts read O_T_EE as the hand TCP (they were 90 mm off after a UI job)."""
@@ -170,6 +179,8 @@ class ImpedanceRunner:
             dry = bool(st.extra.get("dry_run")) and not touch
             self.result = None
             tool = st.tool if touch else ("eraser" if any(s.tool == "eraser" for s in job.strokes.strokes) else "pen")
+            if self.backend == "real" and tool == "eraser" and not touch:
+                _need_eraser_plane(job, dry)
             board = link.board_for(job.board, self.backend, tool)
             speed = float(st.extra.get("sim_speed", self.speed))
             # hold the last point before finishing: soft gains settle slowly (run_square: 1.5 s; 0.5 s ended
@@ -797,6 +808,7 @@ class ImpedanceRunner:
             ms.vertical *= scale
             if tool == "eraser":
                 _eraser_descent(ms)
+                _need_eraser_plane(job, dry)
             self._update(message="connecting to the robot (FCI)")
             self._check_tool(job, tool, dry)
             link.franka_robot_class()                     # pylibfranka + the no-RT-kernel fallback

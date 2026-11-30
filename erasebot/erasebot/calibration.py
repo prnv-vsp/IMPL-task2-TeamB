@@ -299,11 +299,47 @@ def calibrate(frames, T_base_camera: np.ndarray, marker_size_mm: float, q=None) 
 
 
 def save(cal: Calibration, method: str, path: Path = CONFIG) -> Path:
+    """Write a new camera calibration. The touched planes of the file it replaces (pen: "touch", eraser:
+    "touch_eraser") are KEPT: they are planes in the robot base frame, independent of the camera; their drawing
+    frames are recomputed on the new camera frame. (A first version dropped them: the lab PC lost its eraser plane
+    and erased on the camera plane, 34 mm too low.) The old file is backed up first."""
+    import shutil
     import yaml
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = cal.to_yaml_dict(method)
+    if path.exists():
+        old = yaml.safe_load(path.read_text()) or {}
+        shutil.copyfile(path, path.with_name(f"{path.stem}.{time.strftime('%Y%m%d-%H%M%S')}.bak.yaml"))
+        keep_touched_planes(old, new)
     with open(path, "w") as f:
-        yaml.safe_dump(cal.to_yaml_dict(method), f, sort_keys=False)
-    return Path(path)
+        yaml.safe_dump(new, f, sort_keys=False)
+    return path
+
+
+def keep_touched_planes(old: dict, new: dict) -> list[str]:
+    """Carry the pen / eraser touched planes of `old` over to the new camera calibration `new` (in place)."""
+    from .robot.touch import touched_frame
+    kept = []
+    T_cam = np.asarray(new["T_base_drawing"], float)
+    stamp = str(new.get("stamp", ""))
+    te = old.get("touch_eraser")
+    if te and te.get("plane_normal_form"):
+        n, d = te["plane_normal_form"]["n"], float(te["plane_normal_form"]["d"])
+        new["T_base_drawing_eraser"] = touched_frame(T_cam, n, d).tolist()
+        new["touch_eraser"] = {**te, "kept_over_camera_calibration": stamp}
+        kept.append("eraser")
+    tp = old.get("touch")
+    if tp and tp.get("plane_normal_form"):
+        n, d = tp["plane_normal_form"]["n"], float(tp["plane_normal_form"]["d"])
+        mc = new["marker_centres_base"]
+        centres = {i: np.asarray(mc[i] if i in mc else mc[str(i)], float) for i in (0, 1, 2, 3)}
+        new["board"] = board_section(centres, n, d)
+        new["T_base_drawing_camera"] = T_cam.tolist()
+        new["T_base_drawing"] = touched_frame(T_cam, n, d).tolist()
+        new["touch"] = {**tp, "kept_over_camera_calibration": stamp}
+        kept.append("pen")
+    return kept
 
 
 # ----------------------------------------------------------------------------- on the robot

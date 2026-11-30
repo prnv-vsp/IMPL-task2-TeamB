@@ -135,10 +135,30 @@ def _sidebar(st):
                          help="Eraser path. zhenghao rows: one wipe per row with ink (until Kai's planner is in).")
 
 
+def _cam_every(ss):
+    """Refresh of the live camera views: slow (2 s) while a job runs, so the job panel (force chart) stays live:
+    all fragments of a page share one thread and the camera views (marker search, rectifying) are heavy."""
+    if not ss.get("live_cam", True):
+        return None
+    if (widgets.current_status(ss) or widgets._Idle).running:
+        return 2.0
+    return 1.0 / max(1, int(ss.get("cam_fps", 5)))
+
+
+def _uri_cached(ss, key, make):
+    """A layer's data URI, encoded once per image (the board view re-sends it every 0.4 s while a job runs)."""
+    cache = ss.setdefault("_uri_cache", {})
+    if key not in cache:
+        if len(cache) > 6:
+            cache.clear()
+        cache[key] = make()
+    return cache[key]
+
+
 def _camera_card(st, board):
     ss = st.session_state
 
-    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
+    @st.fragment(run_every=_cam_every(ss))
     def live():
         try:
             frame = services.frame(ss.camera_source, board)
@@ -162,7 +182,7 @@ def _rectified_live(st, board, analysed: bool):
     """The camera image rectified onto the board, now (like Board mode's camera check)."""
     ss = st.session_state
 
-    @st.fragment(run_every=1.0 / max(1, int(ss.get("cam_fps", 5))) if ss.get("live_cam", True) else None)
+    @st.fragment(run_every=_cam_every(ss))
     def live():
         try:
             frame = services.frame(ss.camera_source, board)
@@ -260,10 +280,13 @@ def _board_card(st, board, shown, path):
         layers = {}
         if shown is not None:
             if "Photo" in on:
-                layers["photo"] = {"uri": render.image_to_png_data_uri(shown.view.image, max_px=1400),
+                layers["photo"] = {"uri": _uri_cached(ss, f"photo{shown.frame.stamp}",
+                                                      lambda: render.image_to_png_data_uri(shown.view.image,
+                                                                                           max_px=1400)),
                                    "key": f"photo{shown.frame.stamp}", "opacity": 0.55 if "Ink" in on else 1.0}
             if "Ink" in on and shown.view.mask is not None:
-                layers["ink"] = {"uri": render.mask_to_png_data_uri(shown.view.mask, PENS[ss.pen]),
+                layers["ink"] = {"uri": _uri_cached(ss, f"ink{shown.frame.stamp}{ss.pen}",
+                                                    lambda: render.mask_to_png_data_uri(shown.view.mask, PENS[ss.pen])),
                                  "key": f"ink{shown.frame.stamp}"}
             if "Cells" in on:
                 layers["cells"] = render.grid_rects(shown.grid)

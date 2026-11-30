@@ -34,10 +34,11 @@ class ContactForceLimiter:
     (air_h well above the board: a first version learnt the zero 3 mm above the plane and took a contact for it)."""
 
     def __init__(self, height, normal, target, gain=0.004, max_rate=0.040, down_rate=0.005, omega=50.0,
-                 max_up=0.015, max_down=0.010, air_h=0.020, tau_air=0.3, f_tau=0.02):
+                 max_up=0.015, max_down=0.010, air_h=0.020, tau_air=0.3, f_tau=0.02, air_contact_n=3.0):
         self.height, self.n, self.target = height, np.asarray(normal, float), float(target)
         self.gain, self.max_rate, self.down_rate, self.omega = gain, max_rate, down_rate, omega
         self.max_up, self.max_down, self.air_h, self.tau_air, self.f_tau = max_up, max_down, air_h, tau_air, f_tau
+        self.air_contact_n = air_contact_n
         self.z_ref = self.z = self.v = 0.0
         self.f_filt = self.f_air = None
         self.f = 0.0                                        # force above the in-air value (N)
@@ -58,7 +59,9 @@ class ContactForceLimiter:
         self.f_filt = f_n if self.f_filt is None else self.f_filt + a * (f_n - self.f_filt)
         h = self.height(pos_cmd)
         lo = 0.0
-        if h > self.air_h:                                  # well clear: learn the zero, come back to the plan
+        touching_early = (h > self.air_h and self.f_air is not None
+                          and self.f_filt - self.f_air > self.air_contact_n)       # the board met far above the plan
+        if h > self.air_h and not touching_early:          # well clear: learn the zero, come back to the plan
             b = min(dt / 0.2, 1.0)
             self.f_air = self.f_filt if self.f_air is None else self.f_air + b * (self.f_filt - self.f_air)
             rate = -self.z_ref / self.tau_air
