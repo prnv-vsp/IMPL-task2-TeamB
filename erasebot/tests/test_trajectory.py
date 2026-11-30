@@ -15,6 +15,7 @@ from erasebot.trajectory.erase_path import (
     dirty_cells,
     dist_matrix,
     order_length,
+    order_turn_cost,
     plan_erase_path,
 )
 
@@ -34,10 +35,26 @@ def path_length(path):
     return order_length(list(range(len(path))), distance)
 
 
+def path_bends(path):
+    return sum(
+        1
+        for i in range(1, len(path) - 1)
+        if order_turn_cost([i - 1, i, i + 1], path) > 1e-6
+    )
+
+
+def path_turn_cost(path):
+    return order_turn_cost(list(range(len(path))), path)
+
+
 def print_path_grid(name, grid, path, total_len=None, elapsed_ms=None):
     print(f"\n{name} --- PATH:{path}")
     if total_len is not None and elapsed_ms is not None:
-        print(f"--- Total length: {total_len:.2f} cells | Planning time: {elapsed_ms:.2f} ms")
+        print(
+            f"--- Length: {total_len:.2f} cells | Bends: {path_bends(path)}"
+            f" | Turn cost: {path_turn_cost(path):.2f}"
+            f" | Planning time: {elapsed_ms:.2f} ms"
+        )
     if not path:
         print("No dirty cells to erase.")
         return
@@ -69,20 +86,31 @@ def run_selected_grid(difficulty):
 
 
 def run_benchmark():
-    print(f"\n{'Difficulty':<10} {'Cells':>6} {'Length':>10} {'Free-Start (ms)':>17} {'Fixed-Start (ms)':>18}")
-    print("-" * 65)
+    print(
+        f"\n{'Difficulty':<10} {'Cells':>6} {'Distance-only':>31}"
+        f" {'Turn-aware':>31}"
+    )
+    print(
+        f"{'':10} {'':6} {'Length':>8} {'Bends':>6} {'TurnCost':>8} {'ms':>7}"
+        f" {'Length':>8} {'Bends':>6} {'TurnCost':>8} {'ms':>7}"
+    )
+    print("-" * 92)
     for difficulty in GRID_MODULES:
         grid = importlib.import_module(GRID_MODULES[difficulty]).grid
         t0 = time.perf_counter()
-        path = plan_erase_path(grid)
-        free_ms = (time.perf_counter() - t0) * 1000.0
-        total_len = path_length(path)
-
+        distance_path = plan_erase_path(grid, turn_penalty=0)
+        distance_ms = (time.perf_counter() - t0) * 1000.0
         t1 = time.perf_counter()
-        plan_erase_path(grid, start=(0, 0))
-        fixed_ms = (time.perf_counter() - t1) * 1000.0
-
-        print(f"{difficulty:<10} {len(path):>6} {total_len:>10.2f} {free_ms:>17.2f} {fixed_ms:>18.2f}")
+        turn_path = plan_erase_path(grid)
+        turn_ms = (time.perf_counter() - t1) * 1000.0
+        print(
+            f"{difficulty:<10} {len(turn_path):>6}"
+            f" {path_length(distance_path):>8.2f} {path_bends(distance_path):>6}"
+            f" {path_turn_cost(distance_path):>8.2f} {distance_ms:>7.2f}"
+            f" {path_length(turn_path):>8.2f} {path_bends(turn_path):>6}"
+            f" {path_turn_cost(turn_path):>8.2f}"
+            f" {turn_ms:>7.2f}"
+        )
 
 
 class TrajectoryTests(unittest.TestCase):
@@ -155,6 +183,16 @@ class TrajectoryTests(unittest.TestCase):
                 path = plan_erase_path(grid)
                 self.assertEqual(len(path), len(expected))
                 self.assertEqual(set(path), expected)
+
+    def test_turn_penalty_reduces_bends_on_dense_grids(self):
+        for difficulty in ("hard", "crazyhard"):
+            with self.subTest(difficulty=difficulty):
+                grid = importlib.import_module(GRID_MODULES[difficulty]).grid
+                distance_path = plan_erase_path(grid, turn_penalty=0)
+                smooth_path = plan_erase_path(grid)
+
+                self.assertEqual(set(smooth_path), set(dirty_cells(grid)))
+                self.assertLess(path_bends(smooth_path), path_bends(distance_path))
 
     def test_random_grids_fuzz(self):
         rng = random.Random(42)
