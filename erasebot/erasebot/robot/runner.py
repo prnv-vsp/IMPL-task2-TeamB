@@ -56,6 +56,16 @@ def tool_tip(tool: str, extra: dict) -> float:
     return TOOL_TIP_BELOW_TCP["pen"]
 
 
+ERASER_DESCENT_SCALE = 0.5      # eraser: down to the board at half the speed (vertical moves and the final creep)
+
+
+def _eraser_descent(ms) -> None:
+    """The eraser goes down to the board (and up) at half the pen's speed: its pad has no spring, the board is met
+    with the robot's full stiffness."""
+    ms.vertical *= ERASER_DESCENT_SCALE
+    ms.approach_speed *= ERASER_DESCENT_SCALE
+
+
 def _corners(ms, extra) -> None:
     """Position control: how the strokes' corners are driven (the pose controller rejects a velocity jump).
     "smooth" (default): rounded corners + a speed profile, no stop; "stop": a stop at every point (DrawBot style)."""
@@ -174,6 +184,8 @@ class ImpedanceRunner:
                 # like run_square on the FR3: free moves at most 0.15 m/s average (min-jerk peak ~0.28 m/s);
                 # 0.25 m/s peaked at ~0.47 m/s, right under the loop's 0.5 m/s safety stop
                 ms.travel = min(ms.travel, REAL_TRAVEL_MAX)
+            if tool == "eraser" and not touch:
+                _eraser_descent(ms)
             if self.backend == "real":
                 _preflight(board, s0, job, strokes if not touch else None, ms, config)
             if touch:
@@ -654,6 +666,8 @@ class ImpedanceRunner:
                                 hover=float(st.extra.get("dry_height", 0.05)) if dry else 0.0)
             _corners(ms, st.extra)
             ms.vertical *= scale
+            if tool == "eraser":
+                _eraser_descent(ms)
             self._update(message="connecting to the robot (FCI)")
             self._check_tool(job, tool, dry)
             link.franka_robot_class()                     # pylibfranka + the no-RT-kernel fallback

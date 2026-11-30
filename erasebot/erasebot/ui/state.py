@@ -79,9 +79,27 @@ def real_controller(ss) -> dict:
             "corner_cut_mm": float(ss.corner_cut_mm), "eraser_tip_mm": float(ss.eraser_tip_mm)}
 
 
+# Old defaults replaced by values tested on the FR3: a session that is still open, or a setup file saved before,
+# still holds the old value; it is moved to the new one (a value someone changed on purpose is left alone).
+RAISED_DEFAULTS = {"position_max_force": (15.0, 20.0),     # 2026-11-30: erasing stopped at 15 N
+                   "eraser_tip_mm": (31.0, 40.4)}          # 2026-11-30: Yash's touch-off measured 40.4 mm
+
+
+def raise_old_defaults(ss) -> list[str]:
+    changed = []
+    for k, (old, new) in RAISED_DEFAULTS.items():
+        if k in ss and ss[k] is not None and abs(float(ss[k]) - old) < 1e-9:
+            ss[k] = new
+            changed.append(f"{k} {old:g} -> {new:g}")
+    return changed
+
+
 def init(ss) -> None:
     for k, v in DEFAULTS.items():
         ss.setdefault(k, list(v) if isinstance(v, list) else v)
+    if not ss.get("_old_defaults_checked"):                # once per session: a value set on purpose stays
+        ss["_old_defaults_checked"] = True
+        raise_old_defaults(ss)
     for k in [k for k in ss.keys() if k in KEEP]:
         ss[k] = ss[k]
 

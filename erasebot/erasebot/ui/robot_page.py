@@ -65,6 +65,8 @@ def _load_setup(ss):
     loaded = [k for k in state.SETUP_FIELDS if k in values]
     for k in loaded:
         ss[k] = values[k]
+    for change in state.raise_old_defaults(ss):
+        state.log(ss, f"Setup: old default raised: {change}")
     extra = []
     try:
         extra = _restore_files(data)
