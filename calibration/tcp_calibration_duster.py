@@ -49,8 +49,8 @@ def main():
     ap.add_argument('--pad-offset', type=float, default=PAD_OFFSET,
                     help='nominal hand TCP -> pad face along TCP z [m]; wipe with the same value')
     ap.add_argument('--contact-force', type=float, default=1.0, help='force along the normal that counts as contact [N]')
-    ap.add_argument('--stop-force', type=float, default=3.0, help='stop the descent above this force [N]')
-    ap.add_argument('--reflex-force', type=float, default=10.0,
+    ap.add_argument('--stop-force', type=float, default=10.0, help='stop the descent above this force [N]')
+    ap.add_argument('--reflex-force', type=float, default=20.0,
                     help="libfranka's collision thresholds: contact above this, reflex stop above this + 5 N")
     ap.add_argument('--speed', type=float, default=0.002, help='descent speed [m/s]; slower = smaller impact force')
     ap.add_argument('--joint-speed', type=float, default=0.15, help='fastest joint for the moves between points [rad/s]')
