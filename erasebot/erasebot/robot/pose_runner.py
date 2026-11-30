@@ -19,6 +19,52 @@ STOP_S = 0.3               # s to slow the path down to a standstill
 BASELINE_S = 0.3           # s: the force over the first 0.3 s (arm in the air) is the in-air value
 
 
+class ContactForceLimiter:
+    """Position control does not regulate the force: the tool goes a fixed depth below the calibrated plane and the
+    force is whatever that depth costs (eraser, no spring: ~3 N per mm). Where the board is higher than the plane
+    (5 touch points, a board that bends) the force runs up. This lifts the commanded pose along the board normal
+    while pressing, so the force stays at about `limit` (it never pushes deeper than planned):
+        while the plan is below the surface:  dz/dt = gain * (f - limit), z in [0, max_up]   (z = lift)
+        in the air (plan above air_h):        the in-air force is learnt (the zero of f), z relaxes to 0
+    f = the arm's force estimate along the normal, low-pass filtered, minus the in-air value learnt just before.
+    The lift's speed and acceleration are limited (no jump in the commanded velocity)."""
+
+    def __init__(self, height, normal, limit, gain=0.002, max_rate=0.010, max_acc=0.5, max_up=0.015,
+                 air_h=0.003, tau_air=0.3, f_tau=0.02):
+        self.height, self.n, self.limit = height, np.asarray(normal, float), float(limit)
+        self.gain, self.max_rate, self.max_acc, self.max_up = gain, max_rate, max_acc, max_up
+        self.air_h, self.tau_air, self.f_tau = air_h, tau_air, f_tau
+        self.z = self.v = 0.0
+        self.f_filt = self.f_air = None
+        self.f = 0.0                                        # force above the in-air value (N)
+        self.z_max = 0.0
+
+    def __call__(self, pos_cmd, f_n, dt):
+        a = min(dt / self.f_tau, 1.0)
+        self.f_filt = f_n if self.f_filt is None else self.f_filt + a * (f_n - self.f_filt)
+        h = self.height(pos_cmd)
+        if h > self.air_h:                                  # in the air: learn the zero, come back down to the plan
+            b = min(dt / 0.2, 1.0)
+            self.f_air = self.f_filt if self.f_air is None else self.f_air + b * (self.f_filt - self.f_air)
+            want = -self.z / self.tau_air
+        elif h < 0.0:                                       # pressing
+            self.f = self.f_filt - (self.f_air if self.f_air is not None else self.f_filt)
+            want = self.gain * (self.f - self.limit)
+            if self.z <= 0.0:
+                want = max(want, 0.0)                       # never deeper than planned
+        else:                                               # landing: keep the lift as it is
+            want = 0.0
+        want = float(np.clip(want, -self.max_rate, self.max_rate))
+        self.v += float(np.clip(want - self.v, -self.max_acc * dt, self.max_acc * dt))
+        self.z += self.v * dt
+        if self.z <= 0.0 and self.v < 0.0:
+            self.z, self.v = 0.0, 0.0
+        elif self.z >= self.max_up and self.v > 0.0:
+            self.z, self.v = self.max_up, 0.0
+        self.z_max = max(self.z_max, self.z)
+        return self.n * self.z
+
+
 def as_T(flat) -> np.ndarray:
     return np.asarray(flat, float).ravel().reshape(4, 4, order="F")        # libfranka: column-major
 
@@ -47,7 +93,7 @@ class TimeScaler:
 
 
 def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_status=None, settle_s=0.5,
-                     observe=None, finished=None, force_check=None):
+                     observe=None, finished=None, force_check=None, limiter=None):
     """Execute `plan` (plan(t) -> pos, R, push) through a Cartesian pose control session.
 
     ctrl_start(): starts the session, returns the libfranka control object (readOnce / writeOnce).
@@ -58,6 +104,7 @@ def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_sta
     touch.TouchPlan); finished(): True ends the motion there (the plan must be at rest then).
     force_check(plan_t, f_normal_raw) -> None, or the reason to stop (text); replaces the check of max_force against
     the value of the first 0.3 s.
+    limiter: a ContactForceLimiter; it lifts the commanded pose while pressing (force limit).
     Returns (reason, log dict with t, pos, target, f).
     """
     import pylibfranka as plf
@@ -97,6 +144,8 @@ def run_pose_control(ctrl_start, plan, normal, max_force, stop_requested, on_sta
         if finished is not None and finished():
             done = True
         pos, R, _ = plan(min(tau, plan.duration))
+        if limiter is not None:
+            pos = pos + limiter(pos, f_n, dt)
         T = np.eye(4)
         T[:3, :3], T[:3, 3] = R, pos
         cmd = plf.CartesianPose(to_flat(T))

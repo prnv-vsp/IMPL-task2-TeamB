@@ -16,6 +16,9 @@ from erasebot.robot.pose_runner import as_T, run_pose_control
 class FlatBoard:
     normal = np.array([0.0, 0.0, 1.0])
 
+    def height(self, p):
+        return float(np.asarray(p, float)[2])
+
     def to_base(self, u, v, h=0.0):
         return np.array([u, v, h], float)
 
@@ -175,6 +178,52 @@ class SmoothCornerTests(unittest.TestCase):
         ms = MotionSettings(push_n=0.0, speed=0.05)
         _corners(ms, {"position_corners": "stop"})
         self.assertTrue(ms.stop_at_points)
+
+
+class EraserForceLimitTests(unittest.TestCase):
+    """Erasing in position control over a board that rises to 7 mm above the calibrated plane (stiff pad,
+    3 N/mm): without the limiter the force runs into the 20 N stop; with it the force stays near the limit."""
+
+    def erase(self, limit):
+        from erasebot.robot.pose_runner import ContactForceLimiter
+        g = BoardGeometry(width_mm=400, height_mm=300)
+        strokes = [Stroke(points=[(60, 150), (340, 150)], tool="eraser")]
+        R0 = np.diag([1.0, -1.0, -1.0])
+        p0 = np.array([0.2, 0.15, 0.10])
+        ms = MotionSettings(push_n=0.0, speed=0.05, depth=0.001, smooth=True)
+        plan = strokes_plan(g, FlatBoard(), strokes, p0, R0, ms)
+        T0 = np.eye(4)
+        T0[:3, :3], T0[:3, 3] = R0, p0
+        surface = lambda x: 0.007 * min(max((x - 0.06) / 0.28, 0.0), 1.0)      # 0 -> 7 mm higher along the stroke
+
+        class RisingBoard(FakeSession):
+            def readOnce(self):
+                st, d = super().readOnce()
+                x, z = self.T[0, 3], self.T[2, 3]
+                st.O_F_ext_hat_K = [0.0, 0.0, 0.4 + 3000.0 * max(0.0, surface(x) - z), 0.0, 0.0, 0.0]
+                return st, d
+
+        sess = RisingBoard(T0)
+        lim = ContactForceLimiter(FlatBoard().height, [0, 0, 1], limit) if limit else None
+        reason, log = run_pose_control(lambda: sess, plan, [0, 0, 1], 20.0, lambda: False, settle_s=0.3,
+                                       limiter=lim)
+        P = np.array(sess.cmds)
+        f = np.array([3000.0 * max(0.0, surface(p[0]) - p[2]) for p in P])
+        return reason, f, P, lim
+
+    def test_without_the_limiter_the_force_runs_into_the_stop(self):
+        reason, f, _, _ = self.erase(None)
+        self.assertIn("FORCE STOP", reason)
+
+    def test_with_the_limiter_the_force_stays_near_the_limit(self):
+        reason, f, P, lim = self.erase(10.0)
+        self.assertEqual(reason, "done")
+        self.assertLess(f.max(), 13.0)
+        self.assertGreater(lim.z_max, 0.003)                     # it lifted the pad
+        v = np.diff(P, axis=0) / 0.001
+        a = np.diff(v, axis=0) / 0.001
+        self.assertLess(np.linalg.norm(a, axis=1).max(), 5.0)    # no jumps in the command
+        self.assertLess(np.linalg.norm(v[-1]), 1e-3)
 
 
 if __name__ == "__main__":

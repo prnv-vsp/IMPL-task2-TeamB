@@ -128,7 +128,12 @@ def page(st):
                             help="How far the tool goes into the board while drawing / erasing. The pen holder "
                                  "spring turns this into the contact force (DrawBot: 0 to 1 mm).")
             c2.number_input("Force stop (N)", 3.0, 28.0, step=1.0, key="position_max_force",
-                            help="Above this force along the board normal the path slows down to a stop.")
+                            help="Emergency stop: above this force along the board normal the path slows down to a "
+                                 "stop and the job ends.")
+            st.number_input("Eraser force limit (N)", 2.0, 18.0, step=1.0, key="eraser_force_limit",
+                            help="Erasing: while pressing, the pad is lifted (up to 15 mm) as far as needed to press "
+                                 "no harder than this, where the board is higher than the calibrated plane. Never "
+                                 "deeper than planned. Keep it below the force stop.")
             c1, c2 = st.columns(2)
             c1.radio("Corners", ["smooth", "stop"], key="position_corners",
                      format_func={"smooth": "Smooth", "stop": "Stop at every point"}.get,
