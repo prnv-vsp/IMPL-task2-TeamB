@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start EraseBot Studio in the background and open it in the browser.
-# Already running: restarts it if the code changed since it started (e.g. after git pull), else just opens it.
-#   ./start_erasebot.sh --restart     always restart
+# ALWAYS starts the code of THIS folder: a server already running (old code, another checkout, started by hand) is
+# stopped first. Prints the branch and commit it starts (also shown in the UI sidebar and in every robot job log).
 # First start: creates .venv and installs requirements. Log: logs/streamlit.log. Stop: ./stop_erasebot.sh
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 PORT="${ERASEBOT_PORT:-8501}"
@@ -16,22 +16,13 @@ fail() {
 }
 up() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }      # no curl needed
 
-STAMP=logs/server.started
-code_changed() {         # any app file newer than the running server's start?
-    [ ! -f "$STAMP" ] && return 0
-    [ -n "$(find app erasebot ../impedance_sim config -newer "$STAMP" \( -name '*.py' -o -name '*.html' -o -name '*.yaml' -o -name '*.json' \) -print -quit 2>/dev/null)" ]
-}
+CODE="$(git rev-parse --abbrev-ref HEAD 2>/dev/null) $(git log -1 --format='%h %cd %s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)"
+echo "Code: $(pwd)"
+echo "      $CODE"
 if up; then
-    if [ "$1" = "--restart" ] || code_changed; then
-        why="the code changed since it started"; [ "$1" = "--restart" ] && why="--restart"
-        echo "Restarting EraseBot Studio ($why)..."
-        PORT="$PORT" ./stop_erasebot.sh >/dev/null
-        for _ in $(seq 20); do up || break; sleep 0.25; done
-    else
-        xdg-open "$URL" >/dev/null 2>&1 &
-        echo "EraseBot Studio already runs on $URL (no code changes; ./start_erasebot.sh --restart to restart)"
-        exit 0
-    fi
+    echo "Stopping the EraseBot Studio that runs now (it may be older code)..."
+    PORT="$PORT" ./stop_erasebot.sh >/dev/null
+    up && fail "Port $PORT is still taken after stopping: close the other program (fuser -v $PORT/tcp shows it)."
 fi
 if [ ! -x .venv/bin/streamlit ]; then
     echo "First start: creating .venv and installing requirements (a few minutes)..."
@@ -54,8 +45,7 @@ if [ ! -x .venv/bin/streamlit ]; then
         echo "  pyrealsense2 = real camera, mujoco = simulation, pylibfranka = real robot." >&2
     fi
 fi
-echo "=== $(date) start on port $PORT" >>"$LOG"
-touch "$STAMP"
+echo "=== $(date) start on port $PORT, code: $CODE" >>"$LOG"
 nohup setsid .venv/bin/streamlit run app/streamlit_app.py --server.port "$PORT" --server.headless true \
     >>"$LOG" 2>&1 < /dev/null &
 for _ in $(seq 90); do

@@ -142,6 +142,7 @@ def main():
     for v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(v, "1")                  # tiny matrices: threads only add jitter (Pranav)
     from erasebot.robot.runner import ImpedanceRunner
+    from erasebot.version import code_version
     job = _decode(sys.stdin.readline().strip())
     runner = ImpedanceRunner("real")
     out_lock = threading.Lock()
@@ -171,7 +172,8 @@ def main():
     pinned = system.pin(core)                          # Yash: E-core + powersave governor -> loop too slow
     facts, warnings = system.report(core)
     runner._status = RunStatus(state="running", message="connecting to the robot",
-                               log=[f"start {job.name}", f"robot process: {_realtime()}, {pinned}",
+                               log=[f"start {job.name}", f"code: {code_version()} ({PACKAGE_ROOT})",
+                                    f"robot process: {_realtime()}, {pinned}",
                                     "PC: " + ", ".join(facts)] + [f"WARNING: {w}" for w in warnings])
     threading.Thread(target=reporter, daemon=True).start()
     threading.Thread(target=listen, daemon=True).start()

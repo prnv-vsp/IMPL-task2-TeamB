@@ -66,6 +66,8 @@ chips = [f"Simulate: {services.BACKENDS[ss.sim_backend]}",
          f"Board: {board.width_mm:.0f} × {board.height_mm:.0f} mm" + ("" if board.calibrated else " (not calibrated)")]
 right.markdown('<div style="text-align:right">' + "".join(f'<span class="status">{c}</span>' for c in chips)
                + "</div>", unsafe_allow_html=True)
+from erasebot.version import code_version  # noqa: E402
+st.sidebar.caption(f"Code: {code_version()}")
 
 if ss.mode == "Drawing":
     drawing_page.page(st, parse, sample)
