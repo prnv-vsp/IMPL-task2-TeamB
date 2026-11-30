@@ -23,19 +23,26 @@ from .rectify import detect_markers
 class DarkInkDetector:
     """Black ink on a white board: pixels clearly darker than the local board brightness.
 
-    The local brightness comes from a morphological closing (fills thin dark strokes), so uneven
-    lighting does not matter. Only the area inside the 4 marker centres counts; the markers are cut out.
+    The local brightness comes from a morphological closing (fills thin dark strokes), so uneven lighting does not
+    matter. Only the area inside the 4 marker centres counts; the markers are cut out.
+
+    White reflections (glare) are handled: the closing spreads a reflection's brightness ~background_px around it,
+    and the normal board next to it then read as "darker than the background" = ink (whole rows of cells on the lab
+    board, 2026-11-30). So, in grey:
+      1. the board level = the `level_pct` percentile of the board's grey inside the markers; everything brighter
+         (reflections) is clipped to it before the closing;
+      2. ink must also be darker than that level by `abs_contrast` (not only darker than its neighbourhood);
+      3. specks under `min_blob_px` pixels (glare edges, noise) are dropped.
     """
 
-    def __init__(self, contrast: int = 50, background_px: int = 31, marker_scale: float = 1.25):
+    def __init__(self, contrast: int = 50, background_px: int = 31, marker_scale: float = 1.25,
+                 level_pct: float = 75.0, abs_contrast: int = 40, min_blob_px: int = 15):
         self.contrast, self.background_px, self.marker_scale = contrast, background_px, marker_scale
+        self.level_pct, self.abs_contrast, self.min_blob_px = level_pct, abs_contrast, min_blob_px
 
     def detect(self, frame: CameraFrame) -> InkMask:
         img = frame.image
         gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.ndim == 3 else img
-        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (self.background_px, self.background_px))
-        background = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, k)
-        ink = (background.astype(np.int16) - gray) > self.contrast
         markers = detect_markers(img)
         if len(markers) < 4:
             return InkMask(np.zeros(gray.shape, bool), frame.stamp)
@@ -45,7 +52,25 @@ class DarkInkDetector:
         for m in markers.values():
             c = m.mean(axis=0)
             cv2.fillConvexPoly(keep, np.round(c + (m - c) * self.marker_scale).astype(np.int32), 0)
-        return InkMask(ink & keep.astype(bool), frame.stamp)
+        keep = keep.astype(bool)
+        return InkMask(self.ink(gray, keep), frame.stamp)
+
+    def ink(self, gray: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
+        """Ink pixels of a grey image (only inside `keep`, if given)."""
+        area = gray[keep] if keep is not None and keep.any() else gray.ravel()
+        level = float(np.percentile(area, self.level_pct))           # the white board, not its reflections
+        capped = np.minimum(gray, np.uint8(min(level, 255)))
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (self.background_px, self.background_px))
+        background = cv2.morphologyEx(capped, cv2.MORPH_CLOSE, k)
+        ink = ((background.astype(np.int16) - gray) > self.contrast) & (gray < level - self.abs_contrast)
+        if keep is not None:
+            ink &= keep
+        if self.min_blob_px > 1 and ink.any():
+            n, lab, stats, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8), connectivity=8)
+            big = np.zeros(n, bool)
+            big[1:] = stats[1:, cv2.CC_STAT_AREA] >= self.min_blob_px
+            ink = big[lab]
+        return ink
 
 
 class BoxGridCompressor:
