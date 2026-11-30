@@ -138,20 +138,45 @@ class _RowSweepPlanner:
     first to last occupied cell, rows alternating direction."""
 
     def plan(self, grid, board, eraser_width_mm, selection=None):
-        from .drawing.strokes import Stroke, StrokeList
-        from .vision.ink_grid import row_sweeps
+        from .trajectory.choose import as_stroke_list, board_bounds, row_strokes
         occ = grid.occupied if selection is None else grid.occupied & selection.astype(bool)
-        strokes = [Stroke(points=[tuple(map(float, a)), tuple(map(float, b))] if not np.allclose(a, b)
-                          else [tuple(map(float, a)), (float(a[0]) + 0.01, float(a[1]))],
-                          tool="eraser", source=f"erase.{i}")
-                   for i, (a, b) in enumerate(row_sweeps(grid, occ))]
-        return StrokeList(board.width_mm, board.height_mm, None, strokes)
+        return as_stroke_list(board, row_strokes(grid, occ, bounds=board_bounds(board)))   # with the overshoot
+
+
+class _KaiPlanner:
+    """Kai's shortest visiting order of the dirty cells (trajectory/erase_path.py); in contact between neighbouring
+    cells, a lift for a farther jump."""
+    motion: dict | None = None
+    note = ""
+
+    def plan(self, grid, board, eraser_width_mm, selection=None):
+        from .trajectory.choose import as_stroke_list, board_bounds, kai_strokes, plan_seconds
+        occ = grid.occupied if selection is None else grid.occupied & selection.astype(bool)
+        strokes = kai_strokes(grid, occ, bounds=board_bounds(board))
+        self.note = f"Kai's order: {len(strokes)} strokes, about {plan_seconds(strokes, board, self.motion):.0f} s"
+        return as_stroke_list(board, strokes)
+
+
+class _AutoPlanner:
+    """The faster of the row sweeps and Kai's order, by the duration of the real motion plan."""
+    motion: dict | None = None
+    note = ""
+
+    def plan(self, grid, board, eraser_width_mm, selection=None):
+        from .trajectory.choose import as_stroke_list, choose
+        occ = grid.occupied if selection is None else grid.occupied & selection.astype(bool)
+        best, cands = choose(grid, board, occ, self.motion)
+        label = {"rows": "row sweeps", "kai": "Kai's order"}
+        self.note = (f"Fastest: {label[best.name]} ({len(best.strokes)} strokes, about {best.seconds:.0f} s); "
+                     + ", ".join(f"{label[c.name]} {c.seconds:.0f} s" for c in cands))
+        return as_stroke_list(board, best.strokes)
 
 
 # name -> factory. The first one is the default.
 DETECTORS = {"zhenghao": _zhenghao_detector, "fake": _fake_detector}
 COMPRESSORS = {"zhenghao": _zhenghao_compressor, "fake": _fake_compressor}
-PLANNERS = {"zhenghao rows": _RowSweepPlanner, "fake": _fake_planner}     # Kai: add his planner here
+PLANNERS = {"auto (fastest)": _AutoPlanner, "zhenghao rows": _RowSweepPlanner, "kai": _KaiPlanner,
+            "fake": _fake_planner}
 
 
 def detector(name: str = "fake") -> InkDetector:

@@ -48,13 +48,18 @@ def _plan(ss):
         ss.msg = ("warning", "Look at the board first.")
         return
     try:
-        path = pipeline.plan(before, state.board(ss), services.planner(ss.get("planner_name", "fake")),
-                             float(ss.eraser_mm))
+        planner = services.planner(ss.get("planner_name", "fake"))
+        if hasattr(planner, "motion"):                    # durations with the speeds set here
+            planner.motion = {"speed_mm_s": float(ss.erase_speed), "travel_mm_s": float(ss.travel_speed),
+                              "lift_mm": float(ss.lift_mm)}
+        path = pipeline.plan(before, state.board(ss), planner, float(ss.eraser_mm))
+        ss.erase_plan_note = getattr(planner, "note", "")
     except Exception as exc:
         ss.msg = ("error", f"Planning failed: {exc}")
         return
     ss.erase_path = path
-    state.log(ss, f"Planned {len(path.strokes)} eraser strokes, {path.length / 1000:.2f} m")
+    state.log(ss, f"Planned {len(path.strokes)} eraser strokes, {path.length / 1000:.2f} m"
+                  + (f" · {ss.erase_plan_note}" if ss.get("erase_plan_note") else ""))
     if not path.strokes:
         ss.msg = ("success", "Nothing to erase: the board is clean.")
 
@@ -132,7 +137,7 @@ def _sidebar(st):
                          help="Grid compression. zhenghao: the ink's bounding box tiled with eraser cells "
                               "(eraser width - 2 x 5 mm margin).")
             c3.selectbox("Planner", list(services.PLANNERS), key="planner_name",
-                         help="Eraser path. zhenghao rows: one wipe per row with ink (until Kai's planner is in).")
+                         help="Eraser path. auto: the faster of the row sweeps and Kai's order (duration of the real motion plan). zhenghao rows: one wipe per row with ink. kai: Kai's shortest order through the cells.")
 
 
 def _cam_every(ss):
@@ -263,7 +268,8 @@ def page(st):
 
     # ---------- board ----------
     st.pills("Layers", LAYERS, key="erase_layers", selection_mode="multi", label_visibility="collapsed")
-    st.caption("What to erase: all ink found. Choosing single drawings on the board comes later.")
+    st.caption("What to erase: all ink found. Choosing single drawings on the board comes later."
+               + (f"  \nPath: {ss.erase_plan_note}" if ss.get("erase_plan_note") and path is not None else ""))
     _board_card(st, board, shown, path)
     _metrics(st, before, after, path)
     with st.expander("Log"):

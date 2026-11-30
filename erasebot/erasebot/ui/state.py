@@ -22,7 +22,7 @@ DEFAULTS = {
     # erasing (Erase mode)
     "eraser_mm": 35.0, "erase_force": 10.0, "erase_home_after": True, "erase_speed": 80.0, "px_per_mm": 2.0,
     "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
-    "detector_name": "zhenghao", "compressor_name": "zhenghao", "planner_name": "zhenghao rows",
+    "detector_name": "zhenghao", "compressor_name": "zhenghao", "planner_name": "auto (fastest)",
     # station (Station mode)
     "held_tool": "none", "grip_tool": "pen", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
     "slot_1": DEFAULT_PEN, "slot_2": "empty", "slot_3": "empty", "slot_4": "empty",
