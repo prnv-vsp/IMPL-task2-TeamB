@@ -37,9 +37,12 @@ def main():
     ap.add_argument('--offset', type=float, default=0.010, help='start this far above the calibrated plane [m]')
     ap.add_argument('--approach-speed', type=float, default=0.002, help='[m/s]')
     ap.add_argument('--gain', type=float, default=0.0005, help='force law: m/s per N of force error')
-    ap.add_argument('--constant-force', action='store_true',
-                    help='keep the force law on during the slide (the height follows the force); default: the height '
-                         'reached at --force is frozen and the slide is parallel to the plane')
+    ap.add_argument('--freeze-height', action='store_true',
+                    help='freeze the height reached at --force during the slide; default: the force law keeps the '
+                         'force at --force all the way (the height follows the board)')
+    ap.add_argument('--slide-gain', type=float, default=2.0,
+                    help='slide position feedback [1/s]: the commanded motion leads until the PAD has moved '
+                         '--distance (friction holds it back against the soft Cartesian spring)')
     ap.add_argument('--reflex-force', type=float, default=20.0)
     ap.add_argument('--joint-speed', type=float, default=0.15)
     ap.add_argument('--camera-side', type=int, choices=(1, -1), default=1)
@@ -83,7 +86,8 @@ def main():
     A_MAX = 0.05                     # m/s^2: commanded acceleration limit (normal and slide)
     V_DOWN, V_UP = 0.005, 0.005      # m/s: force-law speed limits
     T_LP = 0.02                      # s: force low-pass
-    st = dict(phase='settle', t_phase=0.0, ok_since=None, vn=0.0, f=None, base=[], base_val=None,
+    V_SLIDE = 0.01                   # m/s: slide speed limit
+    st = dict(phase='settle', t_phase=0.0, ok_since=None, vn=0.0, vt=0.0, f=None, base=[], base_val=None,
               p_contact=None, h_contact=None, p_slide0=None, n_from=None, abort=None)
     rec = []                          # t, phase, F, pad height, slid
 
@@ -123,7 +127,7 @@ def main():
         # normal speed target (positive = down)
         if ph == 'settle':
             vn_t = 0.0
-        elif ph in ('slide', 'hold') and not args.constant_force:
+        elif ph in ('slide', 'hold') and args.freeze_height:
             vn_t = 0.0                                              # height frozen: slide parallel to the plane
         elif ph in ('approach', 'press', 'slide', 'hold'):
             vn_t = float(np.clip(args.gain * (args.force - F), -V_UP, V_DOWN))
@@ -138,8 +142,9 @@ def main():
         vn = st['vn'] + float(np.clip(vn_t - st['vn'], -A_MAX * dt, A_MAX * dt))
         st['vn'] = vn
 
-        # phase changes and the slide velocity
-        vt = 0.0
+        # phase changes and the slide velocity: min-jerk feed-forward + feedback on where the pad really is
+        slid = 0.0 if st['p_slide0'] is None else float(u @ (p - st['p_slide0']))
+        vt_t = 0.0
         if ph in ('approach', 'press'):
             steady = st['h_contact'] is not None and abs(F - args.force) < 1.0
             st['ok_since'] = (st['ok_since'] or t) if steady else None
@@ -149,16 +154,21 @@ def main():
                 st['phase'], st['t_phase'], st['p_slide0'] = 'slide', t, p.copy()
         elif ph == 'slide':
             tau = min((t - st['t_phase']) / args.slide_time, 1.0)
-            vt = args.distance / args.slide_time * (30 * tau**2 - 60 * tau**3 + 30 * tau**4)
-            if tau >= 1.0:
+            s_des = args.distance * (10 * tau**3 - 15 * tau**4 + 6 * tau**5)
+            v_ff = args.distance / args.slide_time * (30 * tau**2 - 60 * tau**3 + 30 * tau**4)
+            vt_t = float(np.clip(v_ff + args.slide_gain * (s_des - slid), -V_SLIDE, V_SLIDE))
+            if tau >= 1.0 and abs(args.distance - slid) < 0.0003 or t - st['t_phase'] > args.slide_time + 10.0:
                 st['phase'], st['t_phase'] = 'hold', t
-        elif ph == 'hold' and t - st['t_phase'] >= 1.0:
-            st['phase'], st['t_phase'] = 'lift', t
+        elif ph == 'hold':
+            vt_t = float(np.clip(args.slide_gain * (args.distance - slid), -V_SLIDE, V_SLIDE))
+            if t - st['t_phase'] >= 1.0:
+                st['phase'], st['t_phase'] = 'lift', t
+        vt = st['vt'] + float(np.clip(vt_t - st['vt'], -A_MAX * dt, A_MAX * dt))
+        st['vt'] = vt
 
-        slid = 0.0 if st['p_slide0'] is None else float(u @ (p - st['p_slide0']))
         rec.append((t, ph, F, h, slid))
         cmd = arm.fr.CartesianVelocities(list(-n * vn + u * vt) + [0.0, 0.0, 0.0])
-        cmd.motion_finished = st['phase'] == 'stop' and abs(vn) < 1e-9
+        cmd.motion_finished = st['phase'] == 'stop' and abs(vn) < 1e-9 and abs(vt) < 1e-9
         return cmd
 
     arm._run(lambda: arm.robot.start_cartesian_velocity_control(arm.fr.ControllerMode.CartesianImpedance), step)
@@ -190,9 +200,9 @@ def main():
     if m.any():
         held = (ph == 'slide') | (ph == 'hold')
         print(f'Slide: pad moved {S[held][-1]*1e3:.1f} mm of the commanded {args.distance*1e3:.0f} mm by the end of the hold '
-              '(less = friction against the soft Cartesian spring, not a calibration error)')
+              '(target: within 0.3 mm)')
         print(f'Pad squashed {(st["h_contact"] - H[m][0])*1e3:.1f} mm from the first contact (1 N) to the slide start')
-        print(('Constant force' if args.constant_force else 'Height frozen, parallel to the plane') + f'; during the slide: force mean {F[m].mean():.2f} N, '
+        print(('Height frozen, parallel to the plane' if args.freeze_height else f'Constant {args.force:.0f} N') + f'; during the slide: force mean {F[m].mean():.2f} N, '
               f'std {F[m].std():.2f} N, min {F[m].min():.2f} N, max {F[m].max():.2f} N (target {args.force:.0f} N); '
               f'pad height {H[m].mean()*1e3:+.2f} mm (spread {np.ptp(H[m])*1e3:.2f} mm)')
     print(f'Samples: {out}')
