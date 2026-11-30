@@ -53,11 +53,11 @@ def save(name, rgb):
 
 def truth_covered(robot, geo, grid):
     """Share of the sim's real ink pixels that lie in a cell marked 1 (did vision miss any ink?)."""
-    rows, cols = np.nonzero(robot.ink)
+    rows, cols = np.nonzero(robot.ink.ink)
     if rows.size == 0:
         return 1.0
     ppm = C.BOARD_TEX_PX_PER_MM * 1000.0
-    u0, _, _, v1 = robot.tex_extent
+    u0, _, _, v1 = robot.ink.extent
     u, v = u0 + (cols + 0.5) / ppm, v1 - (rows + 0.5) / ppm
     x, y = geo.from_drawing(u, v)                              # UI mm
     c = np.floor((x - grid.origin_mm[0]) / grid.cell_mm).astype(int)
@@ -83,7 +83,7 @@ def main():
     board = Board.load(a.calib)
     geo = BoardGeometry.from_calibration(a.calib)               # same board, EraseBot's UI frame (mm)
     robot = MuJoCoRobot(board)
-    cam = WristCamera(robot)
+    cam = WristCamera(robot.model, robot.data)
     robot.scribble(seed=a.seed)
     eraser_mm = C.PAD_CONTACT_WIDTH * 1000
     detector, compressor = DarkInkDetector(), BoxGridCompressor(margin_mm=a.margin)

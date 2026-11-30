@@ -5,6 +5,7 @@
     python run_sim.py --headless --plot   # fast, saves logs/sim_<mode>.png
     python run_sim.py --calib some_board.yaml   # any calibration file
     python run_sim.py --ink               # scribble ink first; the pad wipes it off
+    python run_sim.py --tool pen --force 3      # pen instead of the duster (sim only)
 """
 import argparse
 from pathlib import Path
@@ -25,6 +26,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--mode", default="wipe", choices=["float", "hold", "hover", "wipe"])
     p.add_argument("--calib", default=str(C.SIM_BOARD_YAML))
+    p.add_argument("--tool", default="duster", choices=["duster", "pen"])
     p.add_argument("--gain-scale", type=float, default=1.0)
     p.add_argument("--ki", type=float, default=C.KI_TRANS)
     p.add_argument("--rot-gain-scale", type=float, default=1.0)
@@ -37,7 +39,7 @@ def main():
     a = p.parse_args()
 
     board = Board.load(a.calib)
-    robot = MuJoCoRobot(board)
+    robot = MuJoCoRobot(board, tool=a.tool)
     s0 = robot.read_state()
     ctrl = CartesianImpedance(s0.q, gain_scale=a.gain_scale, ki=a.ki, rot_gain_scale=a.rot_gain_scale)
     if a.mode == "float":

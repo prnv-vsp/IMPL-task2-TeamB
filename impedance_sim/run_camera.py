@@ -41,7 +41,7 @@ def take_photo(robot, cam, board, height, on_tick, out):
     print(f"moving to photo pose {np.round(target, 3)} ({plan.duration:.1f} s)")
     reason = move(robot, plan, board, on_tick)
     print(f"move: {reason}")
-    photo = cam.capture()
+    photo = cam.photo(robot.ink)
     save_photo(photo, out)
     print(f"photo: {Path(out).with_suffix('.png')}  (+ .yaml with K and T_base_camera)")
     try:
@@ -67,7 +67,7 @@ def main():
 
     board = Board.load(a.calib)
     robot = MuJoCoRobot(board)
-    cam = WristCamera(robot)
+    cam = WristCamera(robot.model, robot.data)
     if a.ink or a.wipe:
         robot.scribble(seed=a.seed)
         print(f"ink: {robot.ink_fraction():.1%} of the wipe area")

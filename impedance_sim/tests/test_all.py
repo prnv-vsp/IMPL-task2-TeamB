@@ -216,6 +216,30 @@ def test_sim_tool_model():
     assert min(cl["camera_mount"], cl["d435"]) > 50, cl
 
 
+def test_sim_pen_model():
+    """Hand + attachments + pen: hexagonal face on the lip, tip offset, grip, clearance."""
+    import mujoco
+    from sim_robot import MuJoCoRobot
+    from view_model import clearance, ik
+    b = Board.load(C.SIM_BOARD_YAML)
+    r = MuJoCoRobot(b, tool="pen")
+    m, d = r.model, r.data
+    ht, tcp = d.site_xpos[m.site("hand_tcp").id], d.site_xpos[m.site("tcp").id]
+    R = d.site_xmat[m.site("hand_tcp").id].reshape(3, 3)
+    assert np.allclose(tcp - ht, R[:, 2] * C.PEN_TIP_BELOW_TCP, atol=1e-9)
+    g = m.geom("pen_mesh")                                   # mesh spans lip face .. tip
+    a, n = m.mesh_vertadr[g.dataid[0]], m.mesh_vertnum[g.dataid[0]]
+    z = ((d.geom_xpos[g.id] + m.mesh_vert[a:a + n] @ d.geom_xmat[g.id].reshape(3, 3).T) - ht) @ R[:, 2]
+    assert abs(z.min() + C.HAND_TCP_FROM_FLANGE - C.PEN_CAP_END_FROM_FLANGE) < 1e-4, z.min()
+    assert abs(z.max() - C.PEN_TIP_BELOW_TCP) < 1e-4, z.max()
+    assert abs(r.gripper_width() - C.PEN_GRIP_WIDTH) < 5e-4, r.gripper_width()
+    ik(m, d, "tcp", b.to_base(0.2, 0.15, 0.0), b.tool_rotation(np.diag([1.0, -1, -1])))
+    mujoco.mj_forward(m, d)
+    cl = clearance(m, d, b, "pen")
+    assert abs(cl["pen_mesh"]) < 0.5, cl                     # tip on the board
+    assert min(cl["left_attachment"], cl["right_attachment"], cl["camera_mount"], cl["d435"]) > 50, cl
+
+
 def test_set_load_matches_sim_tool():
     """tool_load() (sent to the real robot) == duster + camera bodies in the sim, flange frame."""
     from franka_robot import tool_load
@@ -261,21 +285,21 @@ def test_wrist_camera_sees_markers():
     from sim_robot import MuJoCoRobot
     b = Board.load(C.SIM_BOARD_YAML)
     robot = MuJoCoRobot(b)
-    cam = WristCamera(robot)
+    cam = WristCamera(robot.model, robot.data)
     s0 = robot.read_state()
     plan, _ = photo_plan(b, cam, s0, C.CAM_LOOK_HEIGHT)
     _, reason = run(robot, plan, CartesianImpedance(s0.q), b)
     assert reason == "done", reason
-    errors, _ = marker_check(cam.capture(), b)
+    errors, _ = marker_check(cam.photo(robot.ink), b)
     assert sorted(errors) == [0, 1, 2, 3], errors
     assert max(errors.values()) < 2.0, errors              # px
     # ink on the board must show up in the photo, and go away when the ink does
     dark = lambda img: int((img.min(axis=2) < 80).sum())   # noqa: E731
-    clean = dark(cam.capture().image)                      # markers only
+    clean = dark(cam.photo(robot.ink).image)                      # markers only
     robot.scribble()
-    inked = dark(cam.capture().image)
-    robot.clear_ink()
-    cleared = dark(cam.capture().image)
+    inked = dark(cam.photo(robot.ink).image)
+    robot.ink.clear()
+    cleared = dark(cam.photo(robot.ink).image)
     cam.close()
     assert inked > clean + 5000, (clean, inked)
     assert abs(cleared - clean) < 50, (clean, cleared)
@@ -294,7 +318,7 @@ def test_wipe_removes_ink_only_where_pressed():
     U, V = (0.15, 0.25), (0.10, 0.16)
     robot.scribble(u_range=U, v_range=V, inset=0.01)
     outside = (U, (V[1] + 0.01, V[1] + 0.02))
-    robot.draw_ink([np.array([[U[0], V[1] + 0.015], [U[1], V[1] + 0.015]])])
+    robot.ink.draw_lines([np.array([[U[0], V[1] + 0.015], [U[1], V[1] + 0.015]])])
     before_in, before_out = robot.ink_fraction(U, V), robot.ink_fraction(*outside)
     assert before_in > 0.05 and before_out > 0.1
     s0 = robot.read_state()
