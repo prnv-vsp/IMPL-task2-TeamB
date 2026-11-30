@@ -619,24 +619,10 @@ class ImpedanceRunner:
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
 
     def _check_tool(self, job, tool, dry):
-        """Real robot: the gripper must really hold the tool (grasped, at the tool's width). This decides, not the
-        UI's "In the gripper now" (Station mode): a tool put in by hand or grasped from Desk is not known to the UI,
-        so a mismatch there is only logged."""
-        if dry:
-            return
-        from .gripper_link import status as gripper_status
-        g = gripper_status(job.settings.robot_ip, tool)
-        exp = ("any width (not measured yet)" if g["expected_mm"] is None
-               else f"{g['expected_mm']:.1f} ± {g['tol_mm']:.0f} mm")
-        self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']} ({tool}: {exp})")
-        if not g["ok"]:
-            raise RuntimeError(f"The {tool} is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']} "
-                               f"(expected {exp}). Put it in the V of the fingers and Grasp (Station mode, "
-                               f"'Tool in the fingers': {tool}).")
-        ui = job.settings.extra.get("station", {}).get("held_tool")
-        if ui != (job.settings.pen if tool == "pen" else tool):
-            self._log(f"note: Station mode says '{ui}' is in the gripper; the gripper holds the {tool}'s width, "
-                      "going on")
+        """No check: the user confirms the tool is in the gripper (the safety checkbox). The gripper's own
+        "grasped" flag was unreliable (a tool put in by hand, or after a grasp at another width, reads False)."""
+        if not dry:
+            self._log(f"tool: {tool} (confirmed by the user, not checked)")
 
     def _write_log(self, job, text):
         """Every job's outcome (and the traceback of an error) in logs/robot_runs.log, for later diagnosis."""
