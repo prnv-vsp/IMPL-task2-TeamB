@@ -85,8 +85,13 @@ def main():
     rec = []                          # t, phase, F, pad height, slid
 
     def pad_pos(state):
-        T = np.array(state.O_T_EE).reshape(4, 4, order='F')
-        return T[:3, 3] + T[:3, 2] * pad_off
+        """Pad face from the joint angles with our model (as the calibration did). NOT from O_T_EE: the robot's
+        end-effector frame may be set elsewhere (e.g. the EraseBot UI's set_EE to its tool tip)."""
+        if 'ee_diff' not in st:                                     # once: robot O_T_EE vs our hand TCP
+            T = np.array(state.O_T_EE).reshape(4, 4, order='F')
+            P = model.tip_pose(np.array(state.q))
+            st['ee_diff'] = T[:3, 3] - (P.translation - P.rotation[:, 2] * pad_off)
+        return model.tip_pose(np.array(state.q)).translation
 
     def step(state, t):
         dt = min(max(t - st.get('t_prev', t), 0.0), 0.005)
@@ -160,6 +165,9 @@ def main():
     np.savez(out, t=t, phase=ph, F=F, h=H, slid=S, n=n, d=d, u=u, pad_offset=pad_off)
 
     print('\n================ Force test ================')
+    e = st.get('ee_diff', np.zeros(3))
+    print(f"Robot's end-effector frame (O_T_EE) vs our hand TCP: {np.round(e*1e3, 1).tolist()} mm "
+          f"(along the tool: {float(e @ -n)*1e3:+.1f} mm below). Heights below use our model.")
     if st['abort']:
         print(f'STOPPED EARLY: {st["abort"]}')
     if st['h_contact'] is None:
