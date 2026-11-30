@@ -37,6 +37,9 @@ def main():
     ap.add_argument('--offset', type=float, default=0.010, help='start this far above the calibrated plane [m]')
     ap.add_argument('--approach-speed', type=float, default=0.002, help='[m/s]')
     ap.add_argument('--gain', type=float, default=0.0005, help='force law: m/s per N of force error')
+    ap.add_argument('--constant-force', action='store_true',
+                    help='keep the force law on during the slide (the height follows the force); default: the height '
+                         'reached at --force is frozen and the slide is parallel to the plane')
     ap.add_argument('--reflex-force', type=float, default=20.0)
     ap.add_argument('--joint-speed', type=float, default=0.15)
     ap.add_argument('--camera-side', type=int, choices=(1, -1), default=1)
@@ -120,6 +123,8 @@ def main():
         # normal speed target (positive = down)
         if ph == 'settle':
             vn_t = 0.0
+        elif ph in ('slide', 'hold') and not args.constant_force:
+            vn_t = 0.0                                              # height frozen: slide parallel to the plane
         elif ph in ('approach', 'press', 'slide', 'hold'):
             vn_t = float(np.clip(args.gain * (args.force - F), -V_UP, V_DOWN))
             if st['h_contact'] is None:
@@ -180,7 +185,8 @@ def main():
         held = (ph == 'slide') | (ph == 'hold')
         print(f'Slide: pad moved {S[held][-1]*1e3:.1f} mm of the commanded {args.distance*1e3:.0f} mm by the end of the hold '
               '(less = friction against the soft Cartesian spring, not a calibration error)')
-        print(f'During the slide: force mean {F[m].mean():.2f} N, '
+        print(f'Pad squashed {(st["h_contact"] - H[m][0])*1e3:.1f} mm from the first contact (1 N) to the slide start')
+        print(('Constant force' if args.constant_force else 'Height frozen, parallel to the plane') + f'; during the slide: force mean {F[m].mean():.2f} N, '
               f'std {F[m].std():.2f} N, min {F[m].min():.2f} N, max {F[m].max():.2f} N (target {args.force:.0f} N); '
               f'pad height {H[m].mean()*1e3:+.2f} mm (spread {np.ptp(H[m])*1e3:.2f} mm)')
     print(f'Samples: {out}')
