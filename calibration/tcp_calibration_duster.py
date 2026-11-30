@@ -54,6 +54,9 @@ def main():
                     help="libfranka's collision thresholds: contact above this, reflex stop above this + 5 N")
     ap.add_argument('--speed', type=float, default=0.002, help='descent speed [m/s]; slower = smaller impact force')
     ap.add_argument('--joint-speed', type=float, default=0.15, help='fastest joint for the moves between points [rad/s]')
+    ap.add_argument('--plane-shift', type=float, default=0.0,
+                    help='raise the PLANNED board plane by this much along its normal [m], e.g. 0.035 when the '
+                         'contacts come out ~+30 mm from the camera plane (the camera plane is too low)')
     ap.add_argument('--camera-side', type=int, choices=(1, -1), default=1)
     ap.add_argument('--out', default=os.path.join(cal.PROJECT, 'duster_calibration.yaml'))
     ap.add_argument('--yes', action='store_true', help='MuJoCo fake only: do not ask before moving')
@@ -70,7 +73,10 @@ def main():
         sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
 
     corners, n, d = tc.load_board(args.board)
-    targets = tc.touch_targets(corners)
+    if not -0.02 <= args.plane_shift <= 0.06:
+        sys.exit('--plane-shift is in metres, between -0.02 and 0.06')
+    # plan on the shifted plane; contacts are still reported against the camera plane (n, d)
+    targets = tc.touch_targets(corners + args.plane_shift * n)
     model = tc.Model(args.pad_offset, args.camera_side)
     arm = tc.FrankaArm(args, model)
     contacts, log = [], []
@@ -82,6 +88,8 @@ def main():
     print(f'Nominal pad offset {args.pad_offset*1e3:.1f} mm below the hand TCP. Descent from '
           f'{tc.APPROACH*1e3:.0f} mm above the camera plane at {args.speed*1e3:.1f} mm/s. Contact = first point above '
           f'{args.contact_force:.1f} N; stop above {args.stop_force:.1f} N or {tc.OVERTRAVEL*1e3:.0f} mm past the plane.')
+    if args.plane_shift:
+        print(f'Planned plane raised {args.plane_shift*1e3:+.0f} mm above the camera plane (--plane-shift).')
     if not args.yes and input('Duster held in the gripper, area clear, hand on the stop. Start? The arm will move. [y/N] '
              ).strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
