@@ -49,14 +49,12 @@ STATE = HERE / 'station_state.yaml'
 # ----------------------------------------------------------------------------- vision
 def find_marker(images, K, dist, marker_id, size):
     """Median marker pose (camera frame, 4x4) over the images it was found in, or None."""
-    par = cv2.aruco.DetectorParameters()
-    par.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), par)
+    from aruco_compat import detect
     s = size / 2
     obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]])      # TL, TR, BR, BL
     ts, Rs = [], []
     for img in images:
-        corners, ids, _ = det.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+        corners, ids, _ = detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), subpix=True)
         for c, i in zip(corners, [] if ids is None else ids.ravel()):
             if i == marker_id:
                 ok, rv, tv = cv2.solvePnP(obj, c.reshape(4, 2), K, dist, flags=cv2.SOLVEPNP_IPPE_SQUARE)

@@ -106,8 +106,8 @@ class Camera:
 # ----------------------------------------------------------------------------- helpers
 def draw_overlay(img, status):
     """Outline markers: green = usable, orange = cut by the image edge or not a board ID."""
-    det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cal.ARUCO_DICT))
-    corners, ids, _ = det.detectMarkers(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    from aruco_compat import detect
+    corners, ids, _ = detect(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cal.ARUCO_DICT)
     h, w = img.shape[:2]
     m, good = cal.EDGE_MARGIN_PX, set()
     if ids is not None:

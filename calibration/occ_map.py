@@ -76,9 +76,8 @@ def load_board(path):
 def marker_centres(gray):
     """{id: centre px} of the board markers fully in view. Centre = crossing of the diagonals
     (the true centre under perspective, unlike the mean of the corners)."""
-    det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50),
-                                  cv2.aruco.DetectorParameters())
-    corners, ids, _ = det.detectMarkers(gray)
+    from aruco_compat import detect
+    corners, ids, _ = detect(gray)
     h, w = gray.shape
     out = {}
     for c, i in zip(corners, [] if ids is None else ids.ravel()):

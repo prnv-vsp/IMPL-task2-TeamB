@@ -199,10 +199,8 @@ def marker_object_points(size):
 def detect_markers(image, K, dist, size):
     """{id: centre (3,) in the camera frame} for markers 0..3 found in one image."""
     gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    params = cv2.aruco.DetectorParameters()
-    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(ARUCO_DICT), params)
-    corners, ids, _ = det.detectMarkers(gray)
+    from aruco_compat import detect
+    corners, ids, _ = detect(gray, ARUCO_DICT, subpix=True)
     found = {}
     if ids is None:
         return found
