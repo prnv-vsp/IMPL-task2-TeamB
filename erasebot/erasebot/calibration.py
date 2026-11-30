@@ -1,5 +1,5 @@
 """Board calibration with the wrist D435 and the 4 ArUco markers, in one shot. Port of Yash's calibration
-(origin/Yash: student_work_group_B/yash/calibration_sim.py / calibration_real.py) without ROS:
+(Yash: calibration/calibration_sim.py / calibration_real.py) without ROS:
 
     robot pose (pylibfranka) -> flange -> Franka Hand -> D435 mount -> colour optical frame   (fixed, from his URDF)
     camera -> marker centre (solvePnP per marker, median over the frames)

@@ -21,7 +21,7 @@ OPEN_WIDTH = 0.040          # m, enough to put the handle in
 SPEED = 0.02                # m/s
 ANY_OUTER = 0.080           # m: "grasp any" accepts every width from 0 to the full opening
 EPSILON = 0.003             # m, accepted error around a measured tool width
-ERASER_WIDTH = 0.0137       # m, eraser grasp width without a measurement: measured on the FR3 (13.7 mm)
+ERASER_WIDTH = 0.0137       # m, eraser grasp width without a measurement: measured on the FR3 (= config.GRIP_WIDTH)
 CONFIG = Path(__file__).resolve().parents[2] / "config" / "gripper.json"
 
 

@@ -2,9 +2,9 @@
 
 | File | Source | Changes |
 |---|---|---|
-| `duster.stl` | `student_work_group_B/yash/meshes/tools/duster.stl` | none (mm) |
-| `gripper_attachment.stl` | `student_work_group_B/yash/meshes/tools/gripper_attachment.stl` | none (mm) |
-| `pen_with_attachment.stl` | `student_work_group_B/yash/meshes/tools/pen_with_attachment.stl` (`origin/Yash`, f23a1c6) | none (mm) |
+| `duster.stl` | `calibration/meshes/tools/duster.stl` | none (mm) |
+| `gripper_attachment.stl` | `calibration/meshes/tools/gripper_attachment.stl` | none (mm) |
+| `pen_with_attachment.stl` | `calibration/meshes/tools/pen_with_attachment.stl` (`origin/Yash`, f23a1c6) | none (mm) |
 | `d435_camera_mount.stl` | `documents/FrankaPanda_RealSenseD435_Camera_Mount.STL` | ASCII -> binary, vertices snapped to a 0.3 mm grid (MuJoCo allows max 200k faces; 296k -> 11k, shape unchanged at this scale) |
 
 Placement (all from Yash's `urdf/fr3_pen_camera.urdf.xacro`, see `sim_robot.py`):

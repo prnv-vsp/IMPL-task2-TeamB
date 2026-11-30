@@ -83,7 +83,7 @@ def main():
     ap.add_argument('--from', dest='start', type=int, default=1, help='first step (1..11)')
     ap.add_argument('--to', dest='stop', type=int, default=11, help='last step')
     ap.add_argument('--out', default=str(HERE), help='folder for the YAML / PNG files')
-    ap.add_argument('--svg', default=str(HERE / 'svg' / 'impl.svg'))
+    ap.add_argument('--svg', default=str(HERE.parent / 'erasebot' / 'svg' / 'impl.svg'))
     ap.add_argument('--width', type=float, default=200.0, help='drawing width [mm]')
     ap.add_argument('--x', type=float, help='drawing top-left from marker 3 [mm] (default: centred)')
     ap.add_argument('--y', type=float, help='drawing top-left from marker 3, down [mm]')

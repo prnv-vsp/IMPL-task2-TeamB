@@ -80,7 +80,7 @@ class TouchPoseControlTests(unittest.TestCase):
         R0 = np.diag([1.0, -1.0, -1.0])
         T0 = np.eye(4)
         T0[:3, :3], T0[:3, 3] = R0, b.to_base(0.2, 0.15, 0.15)
-        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002, travel=0.05)
+        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002, travel=0.15, near=0.01)
 
         class Board3mmLower(FakeSession):                        # stiff arm: the tool is where it was commanded
             def readOnce(self):
@@ -134,7 +134,7 @@ class TouchPoseControlTests(unittest.TestCase):
         R0 = np.diag([1.0, -1.0, -1.0])
         T0 = np.eye(4)
         T0[:3, :3], T0[:3, 3] = R0, b.to_base(0.2, 0.15, 0.15)
-        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002, travel=0.05)
+        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002, travel=0.15, near=0.01)
 
         class LongTool(FakeSession):
             def readOnce(self):

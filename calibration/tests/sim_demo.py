@@ -91,9 +91,10 @@ def main():
     board, D, what = random_board(rng, out)
     q = master_view(D)
     svgs = ['impl.svg', 'impl-heart.svg', 'robot-face.svg', 'circle-100mm.svg']
-    svg = CAL / 'svg' / svgs[rng.integers(len(svgs))]
+    svg = CAL.parent / 'erasebot' / 'svg' / svgs[rng.integers(len(svgs))]
     sys.path.insert(0, str(CAL))
-    from drawing import load_svg
+    sys.path.insert(0, str(CAL.parent / 'erasebot'))
+    from erasebot.drawing import load_svg
     aspect = load_svg(svg.read_bytes()).aspect
     W, H = 450.0, 300.0                                            # mm between the marker centres
     width = float(min(rng.uniform(120, 220), (H - 90) / aspect))

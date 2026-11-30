@@ -270,7 +270,7 @@ def test_gripper_script_fake():
                 gripper.main()
     finally:
         sys.argv = old
-    assert "grasp 9.4 mm" in buf.getvalue() and "duster held" in buf.getvalue(), buf.getvalue()
+    assert f"grasp {C.GRIP_WIDTH * 1000:.1f} mm" in buf.getvalue() and "duster held" in buf.getvalue(), buf.getvalue()
 
 
 def test_wrist_camera_sees_markers():

@@ -1,7 +1,7 @@
 # Calibration: board plane, pen tip, duster pad
 
 Three steps, in this order. Each one writes a YAML file the next one (and `impedance_sim`) reads.
-The code comes from Yash's branch (`student_work_group_B/yash/`). Every script explains itself
+The code comes from Yash's branch (was `student_work_group_B/yash/`; his CAD, notes and viewers are still there). Every script explains itself
 in its docstring (`python3 <script> --help`).
 
 | # | Script | Does | Moves the robot? | Output |
@@ -136,7 +136,7 @@ The duster is out of the picture.
 
 ## Drawing (`draw.py`)
 
-The strokes come from **Timo's drawing pipeline** (`drawing/`, copied unchanged from his `erasebot`, ported
+The strokes come from **Timo's drawing pipeline** (`../erasebot/erasebot/drawing`, imported from there, ported
 from DrawBot). It parses the SVG, samples curves, simplifies to 0.2 mm, and orders the strokes by
 nearest neighbour; `--fill` hatches filled areas. Placement: `--width` mm, centred, or top-left at `--x --y`
 (mm from marker 3, y down, as in the SVG). The board is the 4 corners of `tcp_calibration.yaml` on the
@@ -147,7 +147,7 @@ impedance motion for the whole drawing (`erase.wipe` with several strokes): down
 follow the stroke with the force loop, pen up 10 mm, travel, down again. Then back to the start.
 
 ```bash
-python3 draw.py --ip 172.16.0.2 --tcp tcp_calibration.yaml --svg svg/impl.svg --width 200
+python3 draw.py --ip 172.16.0.2 --tcp tcp_calibration.yaml --svg ../erasebot/svg/impl.svg --width 200
 FAKE_FRANKA_TOOL=pen python3 draw.py --ip fake --yes --tcp tcp_calibration.yaml   # sim: the pen leaves ink above 0.5 N
 ```
 
@@ -296,8 +296,7 @@ steps passed in 215 s. Pen length estimate 151.2 mm (true 150). IMPL drawn at 2.
 | `sim/` | Yash's ROS 2 sim (mock hardware + fake D435 rendering the markers) for `calibration_sim.py` |
 | `occ_map.py` | Ink occupancy map from the wrist D435 after drawing |
 | `pick_place.py` | Picks / puts back the pen and the duster by the markers on their top faces (pen: hexagonal cap) |
-| `draw.py` | Draws an SVG with the pen: Timo's SVG -> strokes, FR3 Cartesian impedance + force loop (3 N) |
-| `drawing/`, `svg/` | Timo's drawing pipeline and sample SVGs (copied from his `erasebot`) |
+| `draw.py` | Draws an SVG with the pen: Timo's SVG -> strokes (`../erasebot/erasebot/drawing`, SVGs in `../erasebot/svg`), FR3 Cartesian impedance + force loop (3 N) |
 | `trajectory.py` | Erase plan: `grid_strokes()` (used by `erase.py`); as a script it prints the plan and saves `erase_plan.png` |
 | `force_display.py` | Live 6-axis force of the tool tip on the board (window + CSV); used by `draw.py` |
 | `tests/sim_demo.py` | Random setup + `run_all.py` on MuJoCo, recorded as a video (`impedance_sim/sim_recorder.py`) |

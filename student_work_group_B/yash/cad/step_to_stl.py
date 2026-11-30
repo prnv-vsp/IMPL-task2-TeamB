@@ -9,7 +9,7 @@ import os
 import gmsh
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-OUT = os.path.join(HERE, '..', 'meshes', 'tools')
+OUT = os.path.join(HERE, '..', '..', '..', 'calibration', 'meshes', 'tools')     # the meshes the URDF uses
 PARTS = {  # STEP file -> STL name
     'Gripper_attachment_FRE3.step': 'gripper_attachment.stl',
     'pen_with_attachment.step': 'pen_with_attachment.stl',

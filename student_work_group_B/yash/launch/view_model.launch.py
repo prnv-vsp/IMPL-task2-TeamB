@@ -13,8 +13,9 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-XACRO = os.path.join(PROJECT, 'urdf', 'fr3_pen_camera.urdf.xacro')  # absolute path -> absolute mesh path
-BUILD = os.path.join(PROJECT, 'urdf', 'build_urdf.py')   # xacro + bare fingers when tools:=true
+CALIB = os.path.join(PROJECT, '..', '..', 'calibration')                  # the URDF lives in calibration/urdf now
+XACRO = os.path.realpath(os.path.join(CALIB, 'urdf', 'fr3_pen_camera.urdf.xacro'))  # absolute path -> absolute mesh path
+BUILD = os.path.realpath(os.path.join(CALIB, 'urdf', 'build_urdf.py'))   # xacro + bare fingers when tools:=true
 RVIZ = os.path.join(PROJECT, 'launch', 'view_model.rviz')
 
 PEN_RADIUS = 0.008  # keep equal to the xacro default; the fingers close onto it

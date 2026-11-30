@@ -48,9 +48,10 @@ PAD_RADIUS = 0.0225                      # round pad, 45 mm (flat face ~41 mm), 
 # (diameter of the round contact patch in the sim):
 PAD_CONTACT_WIDTH = 0.035                # MEASURE: width of the wiped trace (m)
 
-# Gripper: Franka width (= both fingers) when closed on the 27 mm duster handle
-# in Yash's attachments (4.7 mm per finger, from the attachment's V geometry).
-GRIP_WIDTH = 0.0094                      # m
+# Gripper: Franka width (= both fingers) when closed on the eraser / duster handle in Yash's attachments.
+# MEASURED on the FR3 (2026-11-30): the fingers stop at 13.7 mm on the real eraser. The attachment's V geometry
+# gave 9.4 mm (4.7 mm per finger): with it every real grasp "failed" and the gripper let go of the force.
+GRIP_WIDTH = 0.0137                      # m
 GRIP_FORCE = 40.0                        # N, Franka Hand continuous force is up to 70 N
 GRIP_EPSILON = 0.004                     # m, accepted width error (3D-print tolerance)
 

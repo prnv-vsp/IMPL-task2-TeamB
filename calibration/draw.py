@@ -17,10 +17,10 @@
            FR3's O_F_ext_hat_K (force_display.py); --force-log saves them, --no-force-display hides it
 
 Real robot (pen grasped: pick_place.py pick pen; Desk: Franka Hand; hand on the stop; asks first):
-  python3 draw.py --ip 172.16.0.2 --tcp tcp_calibration.yaml --svg svg/impl.svg --width 200
+  python3 draw.py --ip 172.16.0.2 --tcp tcp_calibration.yaml --svg ../erasebot/svg/impl.svg --width 200
 MuJoCo (the pen leaves ink where it presses > 0.5 N):
   PYTHONPATH=$PWD/tests/mujoco_fake:$PYTHONPATH FAKE_FRANKA_TOOL=pen FAKE_FRANKA_VIEW=1 \\
-      python3 draw.py --ip fake --yes --tcp tcp_calibration.yaml --svg svg/impl.svg
+      python3 draw.py --ip fake --yes --tcp tcp_calibration.yaml --svg ../erasebot/svg/impl.svg
 """
 import argparse
 import sys
@@ -31,6 +31,7 @@ import numpy as np
 import yaml
 
 HERE = Path(__file__).resolve().parent
+EB = HERE.parent / 'erasebot'                              # Timo's drawing pipeline and sample SVGs (erasebot.drawing)
 sys.path.append(str(HERE.parent / 'impedance_sim'))
 import erase as er                                        # noqa: E402
 import occ_map as om                                      # noqa: E402
@@ -51,7 +52,8 @@ def board_frame(tcp_file):
 
 
 def svg_strokes(a, w_mm, h_mm):
-    from drawing import FillSettings, Placement, load_svg, svg_to_strokes
+    sys.path.insert(0, str(EB))
+    from erasebot.drawing import FillSettings, Placement, load_svg, svg_to_strokes
     drawing = load_svg(Path(a.svg).read_bytes())
     width = a.width
     height = width * drawing.aspect
@@ -66,7 +68,7 @@ def svg_strokes(a, w_mm, h_mm):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--svg', default=str(HERE / 'svg' / 'impl.svg'))
+    ap.add_argument('--svg', default=str(EB / 'svg' / 'impl.svg'))
     ap.add_argument('--tcp', default=str(HERE / 'tcp_calibration.yaml'), help='tcp_calibration.py output')
     ap.add_argument('--width', type=float, default=200.0, help='drawing width [mm]')
     ap.add_argument('--x', type=float, help='drawing top-left from marker 3, along the top edge [mm] (default: centred)')

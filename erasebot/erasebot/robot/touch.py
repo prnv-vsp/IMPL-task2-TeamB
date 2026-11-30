@@ -213,10 +213,10 @@ class TouchPlan:
 
     def safety(self, t, f_normal, descent_limit, move_limit):
         """Reason to stop now, or None. In a descent: the force above its in-air value > descent_limit (the plan
-        itself stops at f_stop). In a move (not the first one, which turns the hand and comes from far): the force
-        above its value at the start of the move > move_limit: the tool hit something, e.g. the board because the
-        tool is longer than set. The arm's force estimate is off by several N while it moves fast or turns, so
-        nothing is compared with the value at the very start."""
+        itself stops at f_stop). In the slow move down to where a descent starts (below HOVER): the force above
+        its value at the start of that move > move_limit: the tool hit something, e.g. the board because the tool is
+        longer than set. The fast moves between the points are not checked: the arm's force estimate is off by
+        several N while it moves fast or turns (the robot's own collision detection still watches them)."""
         i = self._index(t)
         s = self.segs[i]
         if s.kind == "descend":
@@ -225,8 +225,8 @@ class TouchPlan:
                 return f"{e:.1f} N above the in-air value while touching {self.targets[s.target][0]} " \
                        f"(> {descent_limit:g} N)"
             return None
-        if i == 0:
-            return None
+        if not (self.board.height(s.b) < HOVER - 0.001 and self.board.height(s.b) < self.board.height(s.a)):
+            return None                                   # not the slow move down above a point
         base = self._move_base.setdefault(i, float(f_normal))
         if f_normal - base > move_limit:
             return (f"the force rose {f_normal - base:.1f} N during a move in the air (> {move_limit:g} N): the tool "
