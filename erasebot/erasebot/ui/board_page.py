@@ -326,6 +326,48 @@ def _touch_start(ss, real: bool):
                       f"Touch calibration, {ss.touch_tool}" + (" (robot)" if real else " (simulation)"))
 
 
+ERASER_CALIB_OUT = "eraser_calibration.local.yaml"      # in erasebot/config (not tracked by git)
+
+
+def _eraser_calib_start(ss):
+    """Eraser on the robot: Yash's calibration/tcp_calibration_duster.py, as run on the command line."""
+    from .. import calibration
+    from ..contracts import JobSettings
+    from ..drawing.strokes import StrokeList
+    from . import widgets
+    from .drawing_page import station_settings
+    if not calibration.CONFIG.exists():
+        ss.msg = ("error", "No board calibration yet: calibrate the board with the camera first.")
+        return
+    ss.touch_report = None
+    ss.touch_job_tool = "eraser"
+    board = state.board(ss)
+    settings = JobSettings(backend="real", tool="eraser", pen=ss.pen, robot_ip=ss.robot_ip,
+                           extra={"mode": "eraser_calib", "board_file": str(calibration.CONFIG),
+                                  "out_file": str(calibration.CONFIG.with_name(ERASER_CALIB_OUT)),
+                                  "pad_offset_m": float(ss.eraser_tip_mm) / 1000,
+                                  "offset_m": float(ss.eraser_cal_offset_mm) / 1000,
+                                  "below_m": float(ss.eraser_cal_below_mm) / 1000,
+                                  "stop_force_n": float(ss.eraser_cal_stop_n),
+                                  **state.real_controller(ss), "station": station_settings(ss)})
+    widgets.start_job(ss, StrokeList(board.width_mm, board.height_mm, None, []), settings,
+                      "Touch calibration, eraser (robot, Yash's tcp_calibration_duster.py)")
+
+
+def _eraser_calib_report(res: dict) -> dict:
+    """Yash's duster_calibration yaml -> the UI's touch report (heights against the plane it was given)."""
+    c = res["eraser_calib"]
+    pn = c["plane_normal_form"]
+    heights = [float(x["from_board_plane_mm"]) for x in c["contacts"]]
+    return {"backend": "real", "tool": "eraser", "names": [x["point"] for x in c["contacts"]], "heights": heights,
+            "fmax": [float(x["peak_force_N"]) for x in c["contacts"]], "ok": True,
+            "offset": float(sum(heights) / len(heights)), "tilt": float(c["angle_to_board_plane_deg"]),
+            "residuals": [float(r) for r in c["residuals_mm"]], "n": [float(v) for v in pn["n"]], "d": float(pn["d"]),
+            "contacts": [[float(v) for v in x["position"]] for x in c["contacts"]],
+            "pad_offset_mm": float(c["pad_offset_nominal"]) * 1000,
+            "method": f"Yash's tcp_calibration_duster.py ({c['method']}, {c['stamp']})"}
+
+
 def _touch_finished(ss):
     def done(status):
         from . import widgets
@@ -333,6 +375,9 @@ def _touch_finished(ss):
             return
         res = getattr(widgets._runner(ss), "result", None)
         if res is None:
+            return
+        if isinstance(res, dict) and "eraser_calib" in res:       # Yash's script
+            ss.touch_report = _eraser_calib_report(res)
             return
         from ..robot import link
         from ..robot.touch import fit_touched
@@ -363,13 +408,17 @@ def _touch_apply(ss):
     data = yaml.safe_load(calibration.CONFIG.read_text())
     T_cam = np.asarray(data.get("T_base_drawing_camera", data["T_base_drawing"]), float)
     T_touched = touched_frame(T_cam, rep["n"], rep["d"]).tolist()
-    section = {"method": f"{TOUCH_TOOL_NAME[tool]} touched {sum(h is not None for h in rep['heights'])} points "
-                         f"({rep['backend']}), stop at {ss.touch_stop_n:g} N",
+    section = {"method": rep.get("method") or f"{TOUCH_TOOL_NAME[tool]} touched "
+                         f"{sum(h is not None for h in rep['heights'])} points ({rep['backend']}), stop at "
+                         f"{ss.touch_stop_n:g} N",
                "contacts_base": [c for c in rep["contacts"] if c is not None],
                "plane_normal_form": {"n": rep["n"], "d": rep["d"], "equation": "n . p + d = 0"},
                "offset_to_camera_plane_mm": rep["offset"], "tilt_to_camera_plane_deg": rep["tilt"],
                "residuals_mm": rep["residuals"]}
     if tool == "eraser":
+        if rep.get("pad_offset_mm"):                  # the plane holds for the eraser length it was touched with
+            section["pad_below_hand_tcp_mm"] = rep["pad_offset_mm"]
+            ss.eraser_tip_mm = rep["pad_offset_mm"]
         data["T_base_drawing_eraser"] = T_touched
         data["touch_eraser"] = section
     else:
@@ -439,13 +488,26 @@ def _touch_card(st, board):
             c1.number_input("Speed (mm/s)", 1.0, 20.0, step=1.0, key="touch_speed_mm")
             c2.number_input("Contact at (N)", 0.3, 5.0, step=0.1, key="touch_contact_n")
             c3.number_input("Stop at (N)", 1.0, 10.0, step=0.5, key="touch_stop_n")
+            if ss.touch_tool == "eraser":
+                st.caption("Eraser on the robot: Yash's tcp_calibration_duster.py (descents at 2 mm/s, contact at "
+                           "1 N), with these settings:")
+                e1, e2, e3 = st.columns(3)
+                e1.number_input("Offset plane above the board (mm)", 3.0, 50.0, step=1.0, key="eraser_cal_offset_mm",
+                                help="--offset: the pad moves between the points this high above the board plane.")
+                e2.number_input("Search below the board (mm)", 0.0, 50.0, step=1.0, key="eraser_cal_below_mm",
+                                help="--below: a descent finding no force this far past the plane stops the script.")
+                e3.number_input("Press to (N)", 2.0, 15.0, step=1.0, key="eraser_cal_stop_n",
+                                help="--stop-force: each descent presses until this force.")
         c1, c2 = st.columns([1, 1.3], vertical_alignment="bottom")
         c1.button("Simulate touch", on_click=_touch_start, args=(ss, False), width="stretch")
         with c2:
             st.checkbox(f"{'Eraser' if ss.touch_tool == 'eraser' else 'Pen'} in the gripper, area clear, "
                         "hand on the stop", key="safe_touch")
-            st.button("Touch on the robot", type="primary", on_click=_touch_start, args=(ss, True), width="stretch",
-                      disabled=not ss.get("safe_touch"))
+            st.button("Touch on the robot", type="primary", width="stretch", disabled=not ss.get("safe_touch"),
+                      on_click=_eraser_calib_start if ss.touch_tool == "eraser" else _touch_start,
+                      args=(ss,) if ss.touch_tool == "eraser" else (ss, True),
+                      help="Eraser: Yash's calibration/tcp_calibration_duster.py (as on the command line); "
+                           "pen: the UI's touch calibration.")
         rep = ss.get("touch_report")
         if rep:
             rows = [f"{n}: " + ("no contact" if h is None else f"{h:+.2f} mm above the camera plane")

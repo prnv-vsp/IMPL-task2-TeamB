@@ -9,6 +9,7 @@ the same, only the look differs. Where the tool really touched the board is copi
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 import traceback
@@ -58,6 +59,18 @@ def tool_tip(tool: str, extra: dict) -> float:
 
 
 ERASER_DESCENT_SCALE = 0.5      # eraser: down to the board at half the speed (vertical moves and the final creep)
+
+
+def _reset_ee(robot) -> None:
+    """EE back to the hand TCP (Desk's "Franka Hand"): our jobs set it to the pen tip / eraser pad, and it stays set
+    in the robot after the job; Yash's scripts read O_T_EE as the hand TCP (they were 90 mm off after a UI job)."""
+    r = getattr(robot, "robot", robot)
+    if r is None or not hasattr(r, "set_EE"):
+        return
+    try:
+        r.set_EE(np.eye(4).reshape(-1, order="F").tolist())
+    except Exception:
+        pass
 
 
 def _eraser_descent(ms) -> None:
@@ -141,12 +154,15 @@ class ImpedanceRunner:
             return self._run_home(job)
         if job.settings.extra.get("mode") == "pick":
             return self._run_pick(job)
+        if self.backend == "real" and job.settings.extra.get("mode") == "eraser_calib":
+            return self._run_eraser_script(job)
         if self.backend == "real" and job.settings.extra.get("mode") == "touch":
             return self._run_touch_pose(job)
         if (self.backend == "real" and job.settings.extra.get("control_mode") == "position"
                 and job.settings.extra.get("mode") != "touch"):
             return self._run_position(job)
         t_wall = time.time()
+        robot = None
         try:
             config, Board, Safety, run, report, CartesianImpedance = link.core()
             st = job.settings
@@ -335,6 +351,8 @@ class ImpedanceRunner:
         except Exception as exc:                 # never leave the UI waiting on a dead thread
             self._update(state="error", tool_down=False, message=f"{type(exc).__name__}: {exc}")
             self._write_log(job, f"error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+        finally:
+            _reset_ee(robot)
 
     def _run_relative(self, job: Job):
         """Yash's run_square --relative: a square in the horizontal plane at the CURRENT height and orientation,
@@ -560,6 +578,88 @@ class ImpedanceRunner:
             msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
             self._update(state="error", message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+        finally:
+            _reset_ee(robot)
+
+    def _run_eraser_script(self, job: Job):
+        """Real robot: the eraser touch-off with Yash's calibration/tcp_calibration_duster.py, run exactly as on the
+        command line (it worked there), with ROS sourced for pinocchio. The UI's safety checkbox answers its "Start?"
+        question. Output -> job log; Stop -> SIGINT, then SIGTERM; result (its yaml) -> self.result."""
+        import shlex
+        import signal
+        import subprocess
+        import yaml
+        t_wall = time.time()
+        self.result = None
+        proc = None
+        try:
+            st, ex = job.settings, job.settings.extra
+            calib_dir = Path(ex.get("calib_dir") or link.IMPEDANCE_DIR.parent / "calibration")    # (tests: a stand-in)
+            out = Path(ex["out_file"])
+            args = ["python3", "-u", "tcp_calibration_duster.py", "--ip", st.robot_ip, "--board", str(ex["board_file"]),
+                    "--pad-offset", f"{float(ex['pad_offset_m']):.4f}", "--offset", f"{float(ex['offset_m']):.4f}",
+                    "--below", f"{float(ex['below_m']):.4f}", "--stop-force", f"{float(ex['stop_force_n']):g}",
+                    "--out", str(out)]
+            self._update(message="resetting the robot's EE to the hand TCP")
+            try:                                          # a UI job may have left it at the pen tip / eraser pad
+                link.franka_robot_class()
+                import pylibfranka as plf
+                r = plf.Robot(st.robot_ip, plf.RealtimeConfig.kIgnore)
+                r.set_EE(np.eye(4).reshape(-1, order="F").tolist())
+                del r
+                self._log("robot EE reset to the hand TCP")
+            except Exception as exc:
+                self._log(f"WARNING: could not reset the robot's EE ({type(exc).__name__}: {exc}); if a UI job ran "
+                          "before, the script may see the hand 40-90 mm off")
+            if out.exists():
+                out.unlink()
+            sh = ("for f in /opt/ros/humble/setup.bash $HOME/franka_ros2_ws/install/setup.bash; do "
+                  "[ -f \"$f\" ] && source \"$f\" >/dev/null 2>&1; done; exec " + shlex.join(args))
+            self._log("$ " + shlex.join(args) + f"   (in {calib_dir})")
+            self._update(message="starting Yash's eraser calibration (tcp_calibration_duster.py)")
+            proc = subprocess.Popen(["bash", "-c", sh], cwd=calib_dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+            proc.stdin.write("y\n")                       # its "Start? The arm will move. [y/N]"
+            proc.stdin.flush()
+
+            def watch_stop():
+                while proc.poll() is None:
+                    if self._stop.is_set():
+                        self._log("stop: interrupting the calibration script")
+                        os.killpg(proc.pid, signal.SIGINT)
+                        try:
+                            proc.wait(timeout=2.5)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(proc.pid, signal.SIGTERM)
+                        return
+                    time.sleep(0.05)
+            threading.Thread(target=watch_stop, daemon=True).start()
+            contacts, last = 0, ""
+            for line in proc.stdout:
+                line = line.rstrip()
+                if not line:
+                    continue
+                last = line.strip()
+                self._log(line)
+                if "contact at" in line:
+                    contacts += 1
+                self._update(message=last[:140], progress=min(contacts / 5, 1.0))
+            code = proc.wait()
+            if code == 0 and out.exists():
+                self.result = {"eraser_calib": yaml.safe_load(out.read_text()), "out_file": str(out)}
+                state, msg = "done", f"eraser calibration done: {contacts} contacts, saved {out.name}"
+            elif self._stop.is_set():
+                state, msg = "stopped", "stopped by the user"
+            else:
+                state, msg = "error", f"calibration script ended ({code}): {last}"
+            self._update(state=state, progress=1.0 if state == "done" else self._status.progress,
+                         message=f"{msg} ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {msg}")
+        except Exception as exc:
+            if proc is not None and proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+            self._update(state="error", message=f"{type(exc).__name__}: {exc}")
+            self._write_log(job, f"error: {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
 
     def _run_touch_pose(self, job: Job):
         """Real robot, touch calibration with the robot's own Cartesian pose controller: straight, stiff moves (our
@@ -642,6 +742,8 @@ class ImpedanceRunner:
             msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
             self._update(state="error", tool_down=False, message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+        finally:
+            _reset_ee(robot)
 
     def _run_position(self, job: Job):
         """Real robot, position control like DrawBot: the robot's own Cartesian pose controller follows the plan,
@@ -759,6 +861,8 @@ class ImpedanceRunner:
             msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
             self._update(state="error", tool_down=False, message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+        finally:
+            _reset_ee(robot)
 
     def _check_tool(self, job, tool, dry):
         """No check: the user confirms the tool is in the gripper (the safety checkbox). The gripper's own
