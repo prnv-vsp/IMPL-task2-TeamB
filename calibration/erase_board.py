@@ -31,6 +31,7 @@ Real robot (Desk: FCI on; duster grasped; asks first):
   python3 erase_board.py --ip 172.16.0.2 --board ../erasebot/config/board_calibration.local.yaml \\
       --duster duster_calibration.yaml
   python3 erase_board.py ... --plan-only        # home, picture, map and plan only; the duster never touches
+  python3 erase_board.py ... --check-markers    # hover 50 mm above each calibrated marker: is the calibration right?
 MuJoCo (fake pylibfranka; FAKE_FRANKA_INK puts ink on the board, its duster is truly 31 mm):
   PYTHONPATH=$PWD/tests/mujoco_fake:$PYTHONPATH FAKE_FRANKA_INK=IMPL \\
       python3 erase_board.py --ip fake --yes --board <sim board yaml> --duster <sim duster yaml>
@@ -248,8 +249,44 @@ def wipe_stroke(arm, model, pts, n, d, target, a):
     try:
         arm._run(lambda: arm.robot.start_cartesian_velocity_control(arm.fr.ControllerMode.CartesianImpedance), step)
     finally:
-        arm.robot.set_cartesian_impedance([1000.0] * 3 + [150.0] * 3)
+        try:                                   # after Ctrl-C the robot may still be in "Move": then it refuses
+            arm.robot.set_cartesian_impedance([1000.0] * 3 + [150.0] * 3)
+        except Exception:
+            pass
     return {'why': st['why'], 'F': np.array(st['F']), 'E': np.array(st['E']), 'path_s': t_path, 'rec': st['rec']}
+
+
+def drop_single_cells(occ):
+    """Ink cells with no ink in any of their 8 neighbours -> clean (specks, glare, a marker edge). -> (occ, how many)."""
+    ink = occ == 1
+    pad = np.pad(ink, 1)
+    nb = sum(np.roll(np.roll(pad, di, 0), dj, 1) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj)[1:-1, 1:-1]
+    single = ink & (nb == 0)
+    out = occ.copy()
+    out[single] = 0
+    return out, [(int(i), int(j)) for i, j in zip(*np.nonzero(single))]
+
+
+# ----------------------------------------------------------------------------- calibration check
+def check_markers(arm, model, a, n, d):
+    """Hover the duster above each marker centre of the board file. If it is not above the real marker, the
+    board calibration is wrong: everything this script wipes lands off by the same error."""
+    import calibration_sim as cal
+    _, corners, _, home = om.load_board(a.board)
+    print(f'Hovering the duster {a.check_height * 1e3:.0f} mm above each marker centre of {a.board}.')
+    for i, c in zip(cal.MARKER_IDS, corners):
+        p = c - n * (n @ c + d)                       # onto the duster plane
+        if model.ik(p + n * a.check_height, -n, arm.q()) is None:
+            print(f'Marker {i}: out of reach with the duster pointing straight down, skipped.')
+            continue
+        er.air_to(arm, model, p + n * a.check_height, n, a)
+        msg = f'Marker {i}: the duster should be {a.check_height * 1e3:.0f} mm right above its centre.'
+        if a.yes:
+            print(msg)
+        elif input(msg + ' Note how far off it is (mm, which way). Enter = next, q = stop ').strip().lower() == 'q':
+            break
+    er.air_to(arm, model, model.tip_pose(arm.q()).translation + n * 0.10, n, a)
+    print('Done. If the duster was off, recalibrate the board (EraseBot UI: Board -> Calibrate with the camera).')
 
 
 # ----------------------------------------------------------------------------- main
@@ -261,6 +298,12 @@ def main():
     ap.add_argument('--pad-offset', type=float, help='hand TCP -> pad face [m] (default: the duster calibration\'s)')
     ap.add_argument('--out', default=str(HERE / 'erase_run'), help='folder for the maps and plans')
     ap.add_argument('--passes', type=int, default=3, help='erase, look again, erase what is left: up to this often')
+    ap.add_argument('--check-markers', action='store_true',
+                    help='only hover the duster --check-height above each marker centre of --board, one by one: '
+                         'shows where the calibration thinks the markers are; nothing is touched')
+    ap.add_argument('--check-height', type=float, default=0.05, help='[m] above the board for --check-markers')
+    ap.add_argument('--keep-single', action='store_true',
+                    help='also wipe single ink cells with no ink around them (default: ignored as specks)')
     ap.add_argument('--plan-only', action='store_true', help='home, picture, map and plan; no erasing')
     # force
     ap.add_argument('--min-force', type=float, default=10.0, help='the force should not drop below this [N]')
@@ -328,9 +371,17 @@ def main():
                            'picture? The arm will move. [y/N] ').strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
 
+    if a.check_markers:
+        check_markers(arm, model, a, n, d)
+        return
     t0, history = time.time(), []
     for k in range(1, a.passes + 2):
         m, occ = take_map(arm, model, a, a.board, pad, k)
+        if not a.keep_single:
+            occ, dropped = drop_single_cells(occ)
+            m['occupancy'] = occ.tolist()
+            if dropped:
+                print(f'Ignored {len(dropped)} single ink cell(s) with no ink around them (row, col): {dropped}')
         T_map = om.load_board(a.board)[0]
         history.append(int((occ == 1).sum()))
         if history[-1] == 0:
@@ -356,6 +407,12 @@ def main():
             q = model.ik(s[0] + n * a.offset, -n, arm.q())
             if q is None:
                 sys.exit(f'stroke {j}: no IK {a.offset * 1e3:.0f} mm above its start')
+            if k == 1 and j == 1 and not a.yes:
+                if input(f'The duster is {a.hover * 1e3:.0f} mm above the start of the first stroke. Is it above the '
+                         'INK (check the map)? Only then it goes down. [y/N] ').strip().lower() != 'y':
+                    arm.move_joints(model.ik(s[0] + n * a.clear, -n, arm.q()), a.joint_speed / 2)
+                    sys.exit('Not above the ink: the board calibration does not match the board. Run '
+                             '--check-markers to see where it puts the markers, and recalibrate.')
             arm.move_joints(q, a.joint_speed / 3)
             r = wipe_stroke(arm, model, s, n, d, target, a)
             rec = r['rec']
