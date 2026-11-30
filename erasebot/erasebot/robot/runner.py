@@ -714,6 +714,15 @@ class ImpedanceRunner:
                 self._update(progress=min(tau / plan.duration, 1.0), tool_xy_mm=(x, y), tool_down=h < 0.001,
                              force_n=max(f_rel, 0.0), stroke_index=max(k, 0) + 1, message=msg)
 
+            if tool == "eraser":
+                if job.board.T_base_drawing_eraser is not None:
+                    off = float(np.asarray(job.board.T_base_drawing_eraser)[:3, 3] @ board.normal
+                                - np.asarray(job.board.T_base_drawing)[:3, 3] @ board.normal) * 1000
+                    self._log(f"erasing on the eraser's touched plane ({off:+.1f} mm against the drawing plane)")
+                else:
+                    self._log("WARNING: no eraser plane: erasing on the DRAWING plane (camera / pen). The eraser may "
+                              "meet the board much earlier (Yash's eraser plane was 14.5 mm above the camera "
+                              "plane): touch-calibrate the eraser (Board -> Touch calibration -> Eraser).")
             limiter = None
             if tool == "eraser" and not dry:
                 from .pose_runner import ContactForceLimiter
@@ -727,6 +736,9 @@ class ImpedanceRunner:
             if limiter is not None:
                 self._log(f"force limiter: lifted the pad up to {limiter.z_max * 1000:.1f} mm "
                           "(where the board is higher than the calibrated plane)")
+                if limiter.z_max >= limiter.max_up - 1e-4:
+                    self._log(f"WARNING: the limiter used all of its {limiter.max_up * 1000:.0f} mm: the board is "
+                              "that much higher than the plane the eraser works on. Check the eraser plane.")
             if len(log["t"]):
                 err = np.linalg.norm(log["pos"] - log["target"], axis=1) * 1000
                 self._log(f"duration {log['t'][-1]:.1f} s | tracking error mean {err.mean():.1f} mm, max {err.max():.1f} mm"

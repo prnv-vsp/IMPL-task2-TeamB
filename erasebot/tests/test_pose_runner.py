@@ -184,7 +184,7 @@ class EraserForceLimitTests(unittest.TestCase):
     """Erasing in position control over a board that rises to 7 mm above the calibrated plane (stiff pad,
     3 N/mm): without the limiter the force runs into the 20 N stop; with it the force stays near the limit."""
 
-    def erase(self, limit):
+    def erase(self, limit, surface=None):
         from erasebot.robot.pose_runner import ContactForceLimiter
         g = BoardGeometry(width_mm=400, height_mm=300)
         strokes = [Stroke(points=[(60, 150), (340, 150)], tool="eraser")]
@@ -194,7 +194,8 @@ class EraserForceLimitTests(unittest.TestCase):
         plan = strokes_plan(g, FlatBoard(), strokes, p0, R0, ms)
         T0 = np.eye(4)
         T0[:3, :3], T0[:3, 3] = R0, p0
-        surface = lambda x: 0.007 * min(max((x - 0.06) / 0.28, 0.0), 1.0)      # 0 -> 7 mm higher along the stroke
+        if surface is None:
+            surface = lambda x: 0.007 * min(max((x - 0.06) / 0.28, 0.0), 1.0)  # 0 -> 7 mm higher along the stroke
 
         class RisingBoard(FakeSession):
             def readOnce(self):
@@ -224,6 +225,14 @@ class EraserForceLimitTests(unittest.TestCase):
         a = np.diff(v, axis=0) / 0.001
         self.assertLess(np.linalg.norm(a, axis=1).max(), 5.0)    # no jumps in the command
         self.assertLess(np.linalg.norm(v[-1]), 1e-3)
+
+    def test_board_10mm_higher_touched_before_the_plan_expects_it(self):
+        """As on the FR3 (2026-11-30, tracking error 19 mm): the pad meets the board while the plan is still above
+        the plane. The first limiter learnt that contact as its zero and never lifted (22.8 N)."""
+        reason, f, P, lim = self.erase(10.0, surface=lambda x: 0.010)
+        self.assertEqual(reason, "done")
+        self.assertLess(f.max(), 13.0)
+        self.assertGreater(lim.z_max, 0.007)                     # 11 mm too deep - 3.3 mm for 10 N = 7.7 mm
 
 
 if __name__ == "__main__":

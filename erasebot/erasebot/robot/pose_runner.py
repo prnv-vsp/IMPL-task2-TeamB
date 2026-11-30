@@ -22,19 +22,23 @@ BASELINE_S = 0.3           # s: the force over the first 0.3 s (arm in the air) 
 class ContactForceLimiter:
     """Position control does not regulate the force: the tool goes a fixed depth below the calibrated plane and the
     force is whatever that depth costs (eraser, no spring: ~3 N per mm). Where the board is higher than the plane
-    (5 touch points, a board that bends) the force runs up. This lifts the commanded pose along the board normal
-    while pressing, so the force stays at about `limit` (it never pushes deeper than planned):
-        while the plan is below the surface:  dz/dt = gain * (f - limit), z in [0, max_up]   (z = lift)
-        in the air (plan above air_h):        the in-air force is learnt (the zero of f), z relaxes to 0
-    f = the arm's force estimate along the normal, low-pass filtered, minus the in-air value learnt just before.
-    The lift's speed and acceleration are limited (no jump in the commanded velocity)."""
+    (5 touch points, a board that bends, a tissue on the pad) the force runs up. This lifts the commanded pose along
+    the board normal near the board, so the force stays at about `limit` (it never pushes deeper than planned):
+        plan below air_h (landing, creeping, pressing, moving between strokes):
+              target lift  dz_ref/dt = gain * (f - limit), at most max_rate, z_ref in [0, max_up]
+        plan above air_h (well clear of the board): the in-air force is learnt (the zero of f), z_ref relaxes to 0
+    The lift z follows z_ref through a critically damped 2nd-order filter (omega): velocity and acceleration stay
+    continuous (jerk <~ omega^2 * max_rate) and z never overshoots z_ref (never below 0 = deeper than planned).
+    f = the arm's force estimate along the normal, low-pass filtered, minus the in-air value learnt up there.
+    air_h is well above the board on purpose: a first version learnt the zero down to 3 mm above the plane and,
+    with the board higher than the plane, took the contact force for the zero (it never lifted)."""
 
-    def __init__(self, height, normal, limit, gain=0.002, max_rate=0.010, max_acc=0.5, max_up=0.015,
-                 air_h=0.003, tau_air=0.3, f_tau=0.02):
+    def __init__(self, height, normal, limit, gain=0.004, max_rate=0.040, omega=50.0, max_up=0.015,
+                 air_h=0.020, tau_air=0.3, f_tau=0.02):
         self.height, self.n, self.limit = height, np.asarray(normal, float), float(limit)
-        self.gain, self.max_rate, self.max_acc, self.max_up = gain, max_rate, max_acc, max_up
+        self.gain, self.max_rate, self.omega, self.max_up = gain, max_rate, omega, max_up
         self.air_h, self.tau_air, self.f_tau = air_h, tau_air, f_tau
-        self.z = self.v = 0.0
+        self.z_ref = self.z = self.v = 0.0
         self.f_filt = self.f_air = None
         self.f = 0.0                                        # force above the in-air value (N)
         self.z_max = 0.0
@@ -43,24 +47,19 @@ class ContactForceLimiter:
         a = min(dt / self.f_tau, 1.0)
         self.f_filt = f_n if self.f_filt is None else self.f_filt + a * (f_n - self.f_filt)
         h = self.height(pos_cmd)
-        if h > self.air_h:                                  # in the air: learn the zero, come back down to the plan
+        if h > self.air_h:                                  # well clear: learn the zero, come back to the plan
             b = min(dt / 0.2, 1.0)
             self.f_air = self.f_filt if self.f_air is None else self.f_air + b * (self.f_filt - self.f_air)
-            want = -self.z / self.tau_air
-        elif h < 0.0:                                       # pressing
+            rate = -self.z_ref / self.tau_air
+        else:                                               # near the board: limit the force
             self.f = self.f_filt - (self.f_air if self.f_air is not None else self.f_filt)
-            want = self.gain * (self.f - self.limit)
-            if self.z <= 0.0:
-                want = max(want, 0.0)                       # never deeper than planned
-        else:                                               # landing: keep the lift as it is
-            want = 0.0
-        want = float(np.clip(want, -self.max_rate, self.max_rate))
-        self.v += float(np.clip(want - self.v, -self.max_acc * dt, self.max_acc * dt))
+            rate = self.gain * (self.f - self.limit)
+        rate = float(np.clip(rate, -self.max_rate, self.max_rate))
+        self.z_ref = float(np.clip(self.z_ref + rate * dt, 0.0, self.max_up))
+        w = self.omega
+        acc = w * w * (self.z_ref - self.z) - 2.0 * w * self.v
+        self.v += acc * dt
         self.z += self.v * dt
-        if self.z <= 0.0 and self.v < 0.0:
-            self.z, self.v = 0.0, 0.0
-        elif self.z >= self.max_up and self.v > 0.0:
-            self.z, self.v = self.max_up, 0.0
         self.z_max = max(self.z_max, self.z)
         return self.n * self.z
 
