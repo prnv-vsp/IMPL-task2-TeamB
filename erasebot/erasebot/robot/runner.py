@@ -37,6 +37,7 @@ PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated boar
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
 # pen: MEASURE; eraser: the UI's "Eraser pad below the hand TCP" (job extra eraser_tip_mm), else Pranav's CAD duster
 TOOL_TIP_BELOW_TCP = {"pen": 0.175, "eraser": None}   # pen: measured on the FR3 (2026-11-30); the UI's field wins
+PEN_FORCE = 10.0                # N, position control: the pen force when none is set
 ERASER_FORCE = 10.0             # N, position control: the eraser force when none is set (Yash's erase.py: 10 N)
 POSITION_MAX_FORCE = 20.0       # N, position control: force stop along the board normal (UI "Force stop")
 POSITION_REFLEX_CART = [30.0, 30.0, 30.0, 25.0, 25.0, 25.0]        # N / Nm, the robot's reflex in position control
@@ -878,27 +879,28 @@ class ImpedanceRunner:
                               "meet the board much earlier (Yash's eraser plane was 14.5 mm above the camera "
                               "plane): touch-calibrate the eraser (Board -> Touch calibration -> Eraser).")
             limiter = None
-            if tool == "eraser" and not dry:
+            if not dry:                                   # force control for both tools
                 from .pose_runner import ContactForceLimiter
-                f_set = float(st.force_n) if st.force_n else ERASER_FORCE
+                f_set = float(st.force_n) if st.force_n else (ERASER_FORCE if tool == "eraser" else PEN_FORCE)
                 if f_set >= max_force - 2.0:
                     f_set = max_force - 2.0
-                    self._log(f"eraser force set to {f_set:g} N (2 N below the force stop {max_force:g} N)")
+                    self._log(f"{tool} force set to {f_set:g} N (2 N below the force stop {max_force:g} N)")
                 limiter = ContactForceLimiter(board.height, board.normal, f_set)
                 self._update(force_target=f_set)
-                self._log(f"eraser force {f_set:g} N (Erase mode -> Force): while wiping the pad is pressed deeper "
+                where = "Erase mode -> Force" if tool == "eraser" else "Robot mode -> Pen force"
+                self._log(f"{tool} force {f_set:g} N ({where}): in contact the {tool} is pressed deeper "
                           f"(up to {limiter.max_down * 1000:.0f} mm) or lifted (up to {limiter.max_up * 1000:.0f} mm) "
                           "to press with it")
             reason, log = run_pose_control(
                 lambda: robot.start_cartesian_pose_control(plf.ControllerMode.CartesianImpedance),
                 plan, board.normal, max_force, self._stop.is_set, on_status, settle, limiter=limiter)
             if limiter is not None:
-                self._log(f"force control: mean force while wiping {limiter.wipe_force_mean:.1f} N (set "
-                          f"{limiter.target:g} N); pad pressed up to {-limiter.z_min * 1000:.1f} mm deeper and "
+                self._log(f"force control: mean force in contact {limiter.wipe_force_mean:.1f} N (set "
+                          f"{limiter.target:g} N); {tool} pressed up to {-limiter.z_min * 1000:.1f} mm deeper and "
                           f"lifted up to {limiter.z_max * 1000:.1f} mm against the plan")
                 if limiter.z_max >= limiter.max_up - 1e-4 or -limiter.z_min >= limiter.max_down - 1e-4:
-                    self._log("WARNING: the force control used all of its range: the eraser plane is far off the "
-                              "board. Calibrate the eraser again (Board -> Touch calibration -> Eraser).")
+                    self._log(f"WARNING: the force control used all of its range: the {tool} plane is far off the "
+                              f"board. Calibrate the {tool} again (Board -> Touch calibration -> {tool.capitalize()}).")
             if len(log["t"]):
                 err = np.linalg.norm(log["pos"] - log["target"], axis=1) * 1000
                 self._log(f"duration {log['t'][-1]:.1f} s | tracking error mean {err.mean():.1f} mm, max {err.max():.1f} mm"

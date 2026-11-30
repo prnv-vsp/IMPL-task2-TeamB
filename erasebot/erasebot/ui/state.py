@@ -18,7 +18,7 @@ DEFAULTS = {
     "spacing": 2.0, "optimize": True, "pen": DEFAULT_PEN, "keep_colors": True, "view": "Artwork",
     "fill_on": False, "svg_key": None, "place": None, "aspect": 1.0, "last_nonce": None,
     # pen motion (Robot mode)
-    "pen_force": 1.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
+    "pen_force": 10.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
     # erasing (Erase mode)
     "eraser_mm": 35.0, "erase_force": 10.0, "erase_home_after": True, "erase_speed": 80.0, "px_per_mm": 2.0,
     "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "erase_loop": False, "erase_pad": True, "erase_pad_mm": 5.0, "live_cam": True,
@@ -87,6 +87,7 @@ RAISED_DEFAULTS = {"position_max_force": (15.0, 20.0),     # 2026-11-30: erasing
                    "pen_tip_mm": (90.0, 175.0),            # 2026-11-30: measured on the FR3
                    "touch_stop_n": (3.0, 1.5),             # 2026-11-30: the pen touch pressed too hard
                    "touch_contact_n": (1.0, 0.5),
+                   "pen_force": (1.0, 10.0),               # 2026-11-30: the pen force is controlled now (position)
                    "eraser_tip_mm": (31.0, 40.4),
                    "erase_force": (1.0, 10.0)}             # 2026-11-30: 1 N (impedance default) wiped nothing          # 2026-11-30: Yash's touch-off measured 40.4 mm
 

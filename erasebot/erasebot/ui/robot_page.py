@@ -197,8 +197,10 @@ def page(st):
     with left, st.container(border=True):
         st.markdown("**Drawing with the pen**")
         c1, c2 = st.columns(2)
-        c1.number_input("Pen force (N)", 0.5, 15.0, step=0.5, key="pen_force",
-                        help="Push along the board normal while drawing (impedance control).")
+        c1.number_input("Pen force (N)", 0.5, 18.0, step=0.5, key="pen_force",
+                        help="How hard the pen presses on the board while drawing. Position control (default): the "
+                             "robot presses the pen deeper or lifts it to keep this force. Impedance control: the "
+                             "push force. Keep it at least 2 N below the force stop (20 N).")
         c2.number_input("Drawing speed (mm/s)", 5.0, 200.0, step=5.0, key="pen_speed")
         c1.number_input("Travel speed (mm/s)", 20.0, 400.0, step=10.0, key="travel_speed",
                         help="Tool up, between strokes. Also used when erasing.")
