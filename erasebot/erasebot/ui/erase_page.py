@@ -93,18 +93,66 @@ def _erase_settings(ss, backend: str) -> JobSettings:
                        speed_mm_s=float(ss.erase_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip,
                        extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
-                              "home_after": bool(ss.erase_home_after),
+                              "home_after": bool(ss.erase_home_after) or bool(ss.get("erase_loop")),
                               "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
                               "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
                               **state.real_controller(ss),
                               "sim_view": ss.sim_display in ("app", "both"), "sim_window": ss.sim_display in ("window", "both")})
 
 
+def _start_erase(ss, backend: str):
+    """3 · Erase: a fresh start (round 1 of the loop)."""
+    ss.erase_loop_prev_cells = None
+    ss.erase_round = 1
+    path = ss.get("erase_path")
+    widgets.start_job(ss, path, _erase_settings(ss, backend),
+                      "Erase (robot)" if backend == "real" else "Erase (simulation)")
+
+
 def _after_run(ss):
     def done(status):
-        if status.state == "done" and ss.get("run_name", "").startswith("Erase"):    # check right away
-            _check(ss)
+        if status.state != "done" or not ss.get("run_name", "").startswith("Erase"):
+            if ss.get("erase_loop") and ss.get("run_name", "").startswith("Erase (robot"):
+                state.log(ss, f"Erase loop ended: the run {status.state}")
+            return
+        if ss.get("run_backend") == "real":
+            import time
+            time.sleep(0.5)                       # the arm has just stopped at the home pose: a still photo
+        _check(ss)                                # check right away
+        if ss.get("erase_loop") and ss.get("run_backend") == "real":
+            _next_round(ss)
     return done
+
+
+def _next_round(ss):
+    """Erase loop: after a run on the robot (it went home), the check photo decides: clean -> done; ink left ->
+    re-plan the rest and start the next run, at most `Rounds at most`, and only while a round still removes ink."""
+    after, rest, rnd = ss.get("erase_after"), ss.get("erase_rest"), ss.get("erase_round", 1)
+    if after is None:
+        state.log(ss, "Erase loop stopped: no check photo")
+        return
+    if rest == 0 or after.cells == 0:
+        ss.msg = ("success", f"Clean after {rnd} round(s).")
+        state.log(ss, f"Erase loop: clean after {rnd} round(s)")
+        return
+    if rnd >= int(ss.max_rounds):
+        ss.msg = ("warning", f"Still {rest:.0%} of the ink cells after {rnd} rounds (Rounds at most): stopped.")
+        state.log(ss, f"Erase loop: {rest:.0%} left after {rnd} rounds, the limit")
+        return
+    prev = ss.get("erase_loop_prev_cells")
+    if prev is not None and after.cells >= prev:
+        ss.msg = ("warning", f"Round {rnd} removed nothing more ({after.cells} cells with ink): stopped. Check the "
+                             "force (Erase -> Force) and the eraser plane.")
+        state.log(ss, f"Erase loop: no progress in round {rnd} ({after.cells} cells), stopped")
+        return
+    ss.erase_loop_prev_cells = after.cells
+    _erase_rest(ss)                                        # the check photo becomes the start; round + 1; plan
+    path = ss.get("erase_path")
+    if path is None or not path.strokes:
+        state.log(ss, "Erase loop: nothing left to plan")
+        return
+    state.log(ss, f"Erase loop: round {ss.erase_round}, {after.cells} cells with ink left, {len(path.strokes)} strokes")
+    widgets.start_job(ss, path, _erase_settings(ss, "real"), f"Erase (robot), round {ss.erase_round}")
 
 
 # ---------- page ----------
@@ -261,9 +309,12 @@ def page(st):
                   help=f"Wipes in the {services.BACKENDS[ss.sim_backend]} (set in Robot mode), then checks.")
         with e2:
             st.checkbox("Area clear, hand on the external stop", key="safe_erase")
-            st.button("3 · Erase on the robot", type="primary", on_click=widgets.start_job,
-                      disabled=not has_path or not ss.get("safe_erase"), width="stretch",
-                      args=(ss, path, _erase_settings(ss, "real"), "Erase (robot)"))
+            st.checkbox(f"Repeat until clean (at most {int(ss.max_rounds)} rounds)", key="erase_loop",
+                        help="After each run the arm goes home, takes a photo and, if ink is left, re-plans and "
+                             "erases the rest by itself. Stops when clean, after 'Rounds at most', when a round "
+                             "removes nothing more, or on Stop.")
+            st.button("3 · Erase on the robot", type="primary", on_click=_start_erase,
+                      disabled=not has_path or not ss.get("safe_erase"), width="stretch", args=(ss, "real"))
     widgets.run_panel(st, on_finish=_after_run(ss))
 
     # ---------- board ----------

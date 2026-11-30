@@ -21,7 +21,7 @@ DEFAULTS = {
     "pen_force": 1.0, "pen_speed": 50.0, "travel_speed": 250.0, "lift_mm": 12.0,
     # erasing (Erase mode)
     "eraser_mm": 35.0, "erase_force": 10.0, "erase_home_after": True, "erase_speed": 80.0, "px_per_mm": 2.0,
-    "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "live_cam": True,
+    "erase_layers": ["Photo", "Ink", "Cells", "Path"], "max_rounds": 3, "erase_loop": False, "live_cam": True,
     "detector_name": "zhenghao", "compressor_name": "zhenghao", "planner_name": "auto (fastest)",
     # station (Station mode)
     "held_tool": "none", "grip_tool": "pen", "adapter_mm": 29.0, "grasp_force": 40.0, "grasp_speed": 0.05, "approach_mm": 80.0,
@@ -45,7 +45,7 @@ KEEP = ("board_w", "board_h", "margin", "marker_mm", "auto_size", "touch_speed_m
         "touch_stop_n", "touch_tool", "eraser_cal_offset_mm", "eraser_cal_below_mm", "eraser_cal_stop_n", "safe_touch", "spacing", "optimize", "pen", "keep_colors", "view",
         "fill_on", "fill_pen", "fill_spacing", "fill_min_seg", "fill_min_spacing", "fill_mode", "sample",
         "pen_force", "pen_speed", "travel_speed", "lift_mm", "eraser_mm", "erase_force", "erase_home_after", "erase_speed",
-        "px_per_mm", "erase_layers", "max_rounds", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
+        "px_per_mm", "erase_layers", "max_rounds", "erase_loop", "held_tool", "adapter_mm", "grasp_force", "grasp_speed",
         "approach_mm", "grip_tool", "dry_run", "dry_height_mm", "real_gain_scale", "real_rot_gain_scale", "real_ki", "real_speed_scale", "real_settle_s",
         "rel_square_mm", "rel_square_speed", "sim_use_real_controller", "sim_friction", "control_mode", "press_mm",
         "position_max_force", "position_corners", "corner_cut_mm", "safe_relative", "safe_home", "safe_pick", "eraser_tip_mm", "sim_backend", "sim_speed", "sim_fps", "sim_display", "cam_fps", "robot_ip", "camera_source", "safe_draw", "safe_erase",
