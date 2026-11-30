@@ -50,6 +50,8 @@ import calibration_sim as cal
 APPROACH = 0.030       # m above the camera plane where the slow descent starts
 TRAVEL = 0.080         # m above the plane when moving between points
 OVERTRAVEL = 0.015     # m past the camera plane before giving up
+REACH = 0.78           # m from the robot base: further touch points are pulled in (as erasebot)
+APPROACH_HIGH = 0.08   # m: the highest pose above a touch point (the joint move there)
 INSET = 0.25           # touch points: this fraction of the way from each corner to the centre
 BASELINE_S = 0.005     # m, force samples in the first 5 mm of travel give the in-air value
 STEP = 0.001           # m, IK waypoint spacing along the descent (simulation)
@@ -74,9 +76,24 @@ def load_board(path):
     return corners, n, d
 
 
-def touch_targets(corners):
+def touch_targets(corners, reach=REACH):
+    """Centre + 25 % in from each marker. A point whose pose 80 mm above the board is further than `reach` from
+    the robot base is pulled in towards the centre (as erasebot/robot/touch.py): the FR3 reaches ~0.855 m."""
     c = corners.mean(axis=0)
-    return [('centre', c)] + [(f'near P{i}', p + INSET * (c - p)) for i, p in zip(cal.MARKER_IDS, corners)]
+    up = np.cross(corners[1] - corners[0], corners[3] - corners[0])
+    up = up / np.linalg.norm(up) * (1 if up[2] > 0 else -1)
+    far = lambda p: np.linalg.norm(p + APPROACH_HIGH * up) > reach
+    out = [('centre', c)]
+    for i, m in zip(cal.MARKER_IDS, corners):
+        p, name = m + INSET * (c - m), f'near P{i}'
+        if far(p):
+            lo, hi = 0.0, 1.0                                    # fraction of the way to the centre
+            for _ in range(30):
+                mid = (lo + hi) / 2
+                lo, hi = (lo, mid) if not far(p + mid * (c - p)) else (mid, hi)
+            p, name = p + hi * (c - p), f'near P{i} (pulled in: reach)'
+        out.append((name, p))
+    return out
 
 
 def fit_plane(P, n_ref):
