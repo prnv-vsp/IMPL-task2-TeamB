@@ -3,7 +3,8 @@
 Cartesian impedance control that wipes a rectangle on a calibrated whiteboard
 with the duster held in the Franka Hand (Yash's printed gripper attachments).
 The sim has the real Franka Hand with moving fingers, Yash's attachments, duster
-and D435 mount (`python view_model.py` to look at it). **One code path** for the simulator and
+and D435 mount (`python view_model.py` to look at it). The pen with its holder is a second sim
+tool (`--tool pen`, for drawing); the real-robot scripts use the duster. **One code path** for the simulator and
 the real robot: same plans, controller, 1 kHz loop and safety checks; only the
 robot backend differs.
 
@@ -18,9 +19,9 @@ config.py ──> impedance.py ────────────────�
 | File | What |
 |---|---|
 | `config.py` | Every number. Lines marked **MEASURE** must be checked on the real setup |
-| `sim_robot.py` | MuJoCo model: FR3 + Franka Hand (fingers move) + attachments + duster + D435 mount + board |
-| `assets/` | Yash's STLs (duster, gripper attachment, D435 mount), see `assets/README.md` |
-| `view_model.py` | Look at the model: SPACE opens/closes the gripper, ENTER puts the pad on the board |
+| `sim_robot.py` | MuJoCo model: FR3 + Franka Hand (fingers move) + attachments + duster or pen + D435 mount + board |
+| `assets/` | Yash's STLs (duster, pen with holder, gripper attachment, D435 mount), see `assets/README.md` |
+| `view_model.py` | Look at the model (`--tool pen` for the pen): SPACE opens/closes the gripper, ENTER puts the pad / pen tip on the board |
 | `gripper.py` | Franka Hand commands on the robot: `status / home / open / grasp` |
 | `board.py` | Board frame from a calibration YAML (Yash's format); plane fit |
 | `trajectory.py` | Board-frame plans: `hover`, `wipe`, `hold` probe; min-jerk timing |
@@ -30,7 +31,7 @@ config.py ──> impedance.py ────────────────�
 | `run_real.py` | **Run on the robot** (modes `float / hold / hover / wipe`) |
 | `check_robot.py` | Pre-flight, **read only, never moves** |
 | `calibrate_manual.py` | Backup calibration: touch 4 corners with the pad (no camera) |
-| `run_sim.py` | Same modes in MuJoCo with a viewer |
+| `run_sim.py` | Same modes in MuJoCo with a viewer (`--tool pen`: the pen tip follows the plan) |
 | `tests/` | Laptop tests + a **fake pylibfranka** (MuJoCo underneath) to run the real-robot scripts without a robot |
 
 ## Board calibration: two options, same file format
@@ -40,8 +41,10 @@ Both write `T_base_drawing` (origin corner 0, x → corner 1, z = board normal):
 |      |
 0 ---- 1
 ```
-1. **Camera (Yash, ArUco + D435):** `student_work_group_B/yash/calibration_real.py` → `board_calibration.yaml`.
+1. **Camera (Yash, ArUco + D435):** `../calibration/calibration_real.py` → `board_calibration.yaml`.
    Needs ROS 2 + franka_ros2 on the lab PC; **stop the ROS launch before running ours** (one FCI client at a time).
+   Then `../calibration/tcp_calibration_duster.py` touches the board with the pad and writes the
+   touched plane in this format (`duster_calibration.yaml`): wipe on that. See `../calibration/README.md`.
 2. **Manual (backup):** guiding mode, pad flat on each corner, press Enter:
    ```bash
    python calibrate_manual.py --ip IP                                   # -> calib/board_manual.yaml
@@ -115,7 +118,11 @@ FAKE_FRANKA_VIEW=1 python run_real.py --fake-robot --mode hover --calib calib/si
 python check_robot.py --fake-robot --calib calib/sim_board.yaml
 python gripper.py --fake-robot grasp
 python view_model.py                             # the model, gripper open/close
+python view_model.py --tool pen                  # the same with the pen
+python run_sim.py --tool pen --mode wipe --force 3   # pen tip along the zigzag, light contact
 ```
+(`FAKE_FRANKA_TOOL=pen` puts the pen in the fake robot's hand, for `../calibration/tcp_calibration.py`.
+Not for `run_real.py`: it always controls the duster pad, 31 mm below the TCP.)
 Setup: Python with `mujoco numpy matplotlib pyyaml`, plus the FR3 model:
 ```bash
 mkdir -p ~/franka_models && cd ~/franka_models
@@ -138,3 +145,6 @@ cd mujoco_menagerie && git sparse-checkout set franka_fr3 franka_emika_panda   #
   `gripper.py status` reports after a real grasp and update it.
 - Sim simplification: the duster is fixed to the hand (a firm grasp, no slipping) and the
   board contact is a round patch of diameter `PAD_CONTACT_WIDTH`, not the mesh.
+- Pen (sim only): the cap's hexagonal face rests against the attachments' lip, tip
+  `PEN_TIP_BELOW_TCP` = 150 mm below the hand TCP from CAD (**MEASURE**), grip 10.6 mm, contact = a
+  4 mm sphere at the tip. Fixed to the hand like the duster.

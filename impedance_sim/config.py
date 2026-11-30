@@ -54,11 +54,52 @@ GRIP_WIDTH = 0.0094                      # m
 GRIP_FORCE = 40.0                        # N, Franka Hand continuous force is up to 70 N
 GRIP_EPSILON = 0.004                     # m, accepted width error (3D-print tolerance)
 
+# --- Pen with its printed cap (Yash's pen_with_attachment.stl), SIM ONLY for now:
+# the real-robot scripts still assume the duster. STL frame: axis z, tip at -107 mm,
+# 28 mm cap from 0 to 52 mm, its hexagonal end (z 47..52 mm) towards the hand.
+# Datum: the hexagonal face rests against the attachments' lip (the extrusion that
+# stops the pen going further into the hand; it reaches 8.2 mm from the pen axis, the
+# cap is 12..14 mm), the same stop as the duster handle.
+PEN_CAP_END_FROM_FLANGE = DUSTER_HANDLE_END_FROM_FLANGE   # 0.0944, lip's lower face, hand z
+PEN_CAP_TOP_IN_STL = 0.052               # m, hexagonal face in the STL frame
+PEN_LENGTH = 0.159                       # hexagonal face -> tip (pen_with_attachment.stl)
+PEN_TIP_BELOW_TCP = PEN_CAP_END_FROM_FLANGE + PEN_LENGTH - HAND_TCP_FROM_FLANGE
+#                 = 0.150 from CAD.   MEASURE on the real tool
+PEN_MASS = 0.02                          # MEASURE (kg)
+PEN_TIP_RADIUS = 0.004                   # rounded tip in the STL; the sim's contact sphere
+PEN_GRIP_WIDTH = 0.0106                  # m, 28 mm cap in the V: 5.3 mm per finger (Yash's URDF)
+PEN_CAP_LENGTH = 0.062                   # m, the 28 mm cap below the hexagonal face; then the 17 mm barrel
+PEN_BARREL_RADIUS = 0.0085
+
+# --- Tool station beside the base (sim: tool="station"). The pen stands tip-down in a stand
+# (a block with a square hole), the duster stands pad-down on the table. Each carries an ArUco
+# marker on its top face (Yash's marker sheet, DICT_4X4_50), which is also the face the
+# attachments' lip rests on: grasp = lip at the marker plane, fingers closed on the cap/handle.
+PEN_MARKER_ID, PEN_MARKER_SIZE = 4, 0.011          # pen cap top face (24 mm flat)
+DUSTER_MARKER_ID, DUSTER_MARKER_SIZE = 5, 0.016    # duster handle end face (25 mm flat)
+PEN_STAND_XY = (0.42, 0.28)              # m, base frame: on the robot's left, the board is on its right
+DUSTER_XY = (0.42, 0.40)
+STAND_HOLE = 0.0095                      # m, half width of the square hole (barrel r 8.5 mm + 1 mm)
+STAND_FLOOR = 0.005                      # m, hole bottom above the table
+STAND_HEIGHT = 0.085                     # m, block top above the table (17 mm below the cap)
+STAND_FUNNEL = 0.012                     # m, 45 deg chamfer at the top of the hole
+OPEN_WIDTH = 0.040                       # m, gripper open around a tool (Timo's gripper_link)
+
 # RealSense D435 + Franka's printed mount on the hand (Yash's setup, +x screw hole).
 # Desk's "Franka Hand" end effector does NOT include them -> added to set_load.
 CAMERA_ON_HAND = True
 CAMERA_MASS = 0.100                      # MEASURE: D435 (72 g) + mount + screws (kg)
 CAMERA_COM_HAND = (0.049, 0.0, 0.047)    # m, in the hand frame (from Yash's placement)
+# Its colour camera in the sim (sim_camera.py), where Yash's URDF puts camera_color_optical_frame:
+# hand (0.050, -0.0325, 0.0525), looking along hand +z, image right = hand +y, image down = hand -x.
+# Exactly there, so the sim has no CAD error of its own (the D435 box is hidden from it).
+CAM_POS_IN_HAND = (0.050, -0.0325, 0.0525)
+CAM_RES = (1280, 720)                    # D435 colour stream, width x height
+CAM_FOVY_DEG = 42.5                      # D435 colour, vertical (69.4 deg horizontal)
+ARUCO_SIZE = 0.050                       # board markers (DICT_4X4_50, ids 0..3 at corners 0..3)
+BOARD_TEX_PX_PER_MM = 2.0                # sim board texture resolution
+INK_WIDTH = 0.004                        # sim whiteboard marker line width (m)
+INK_RGB = (30, 30, 35)
 STRIPE_OVERLAP = 0.25                    # fraction each stripe overlaps the previous one
 
 # --- Area to wipe, in the BOARD (drawing) frame -------------------------------
