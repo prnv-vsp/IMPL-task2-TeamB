@@ -54,13 +54,10 @@ def main():
                     help="libfranka's collision thresholds: contact above this, reflex stop above this + 5 N")
     ap.add_argument('--speed', type=float, default=0.002, help='descent speed [m/s]; slower = smaller impact force')
     ap.add_argument('--joint-speed', type=float, default=0.15, help='fastest joint for the moves between points [rad/s]')
-    ap.add_argument('--start-above', type=float, default=0.10,
-                    help='start each descent this far above the camera plane [m]; it then goes down until it '
-                         'feels the board, so the camera plane height and the pad length need not be right')
-    ap.add_argument('--near', type=float, default=0.015,
-                    help='after the first contact, the other descents start this far above the plane estimated '
-                         'from the contacts so far, then go down until the stop force [m]')
-    ap.add_argument('--max-below', type=float, default=0.06,
+    ap.add_argument('--start-above', type=float, default=0.015,
+                    help='start each descent this far above the camera plane [m]; it then goes down until the '
+                         'stop force (or --max-below)')
+    ap.add_argument('--max-below', type=float, default=0.10,
                     help='give up this far below the camera plane without contact [m]')
     ap.add_argument('--plane-shift', type=float, default=0.0,
                     help='raise the PLANNED board plane by this much along its normal [m], e.g. 0.035 when the '
@@ -80,12 +77,10 @@ def main():
     if args.yes and args.ip != 'fake':
         sys.exit('--yes is only for the MuJoCo fake (--ip fake)')
 
-    if not 0.005 <= args.near <= 0.05:
-        sys.exit('--near is in metres, between 0.005 and 0.05')
-    if not 0.03 <= args.start_above <= 0.20 or not 0.0 <= args.max_below <= 0.10:
-        sys.exit('need 0.03 <= --start-above <= 0.20 m and 0 <= --max-below <= 0.10 m')
+    if not 0.005 <= args.start_above <= 0.20 or not 0.0 <= args.max_below <= 0.30:
+        sys.exit('need 0.005 <= --start-above <= 0.20 m and 0 <= --max-below <= 0.30 m')
     tc.APPROACH, tc.OVERTRAVEL = args.start_above, args.max_below   # descent: start high, stop on the force
-    tc.TRAVEL = max(tc.TRAVEL, args.start_above + 0.03)             # moves between points stay above it
+    tc.TRAVEL = max(tc.TRAVEL, args.start_above + 0.05)             # moves between points stay above it
 
     corners, n, d = tc.load_board(args.board)
     if not -0.02 <= args.plane_shift <= 0.06:
@@ -111,19 +106,9 @@ def main():
              ).strip().lower() != 'y':
         sys.exit('aborted, the arm did not move')
 
+    log_dir = os.path.join(os.path.dirname(os.path.abspath(args.out)), 'duster_touch_log', time.strftime('%Y%m%d_%H%M%S'))
     for name, p, q_up, q_app, line in plan:
-        s_max = tc.APPROACH + tc.OVERTRAVEL                         # first point: from --start-above down
-        if contacts:                                                 # estimated plane from the contacts so far
-            Ck = np.array(contacts)
-            if len(Ck) >= 3:                                         # fitted plane: picks up the real tilt
-                nk, dk = tc.fit_plane(Ck, n)
-                h_est = -(nk @ p + dk) / (nk @ n)                    # its height above p (p is on the camera plane)
-            else:                                                    # parallel to the camera plane, mean height
-                h_est = float(np.mean(Ck @ n + d))
-            h0 = min(h_est + args.near, tc.APPROACH)                 # start --near above it ...
-            q_near = model.ik(p + n * h0, -n, q_app)
-            if q_near is not None:
-                q_app, s_max = q_near, h0 + tc.OVERTRAVEL            # ... and go until the stop force (or the floor)
+        s_max = tc.APPROACH + tc.OVERTRAVEL                         # --start-above to --max-below
         print(f'  {name}: moving above it ...', flush=True)
         arm.move_joints(q_up, args.joint_speed)
         arm.move_joints(q_app, args.joint_speed / 3)
@@ -131,19 +116,22 @@ def main():
         pad0 = model.tip_pose(arm.q()).translation                  # nominal pad centre
         s, F = arm.descend(line, n, args.speed, args.stop_force, s_max, lambda *_: None)
         base = tc.in_air_force(s, F)
+        os.makedirs(log_dir, exist_ok=True)
+        np.savez(os.path.join(log_dir, f'{len(log)}_{name.split(" (")[0].replace(" ", "_")}.npz'),
+                 s=s, F=F, start=pad0, n=n, start_above_plane=float(n @ pad0 + d))
         hit = tc.find_contact(s, F - base, args.contact_force)
         arm.move_joints(q_app, args.joint_speed / 3)                 # back up first, then judge
         f_peak = float(np.max(F - base))
         if hit is None or f_peak <= args.stop_force:                 # did not stop on force
             arm.move_joints(q_up, args.joint_speed / 3)
             sys.exit(f'{name}: no contact within {s_max*1e3:.0f} mm of descent. Is the duster in the gripper? '
-                     'Board lower than expected: raise --max-below (first point) or --near (the others).')
+                     'Board lower than the camera plane says: raise --max-below.')
         c = pad0 - n * hit[0]
         contacts.append(c)
         log.append((name, c, base, f_peak))
         if hit[1] == 0:
-            sys.exit(f'{name}: already pressing at the start of the descent: raise --start-above (first point) '
-                     'or --near (the others; the board is tilted more than the camera says)')
+            sys.exit(f'{name}: already pressing at the start of the descent: the board is higher than the camera '
+                     'plane says, raise --start-above')
         print(f'  {name:9s} contact at {np.round(c, 4).tolist()}  ({(n @ c + d)*1e3:+.2f} mm from the camera plane; '
               f'peak {f_peak:.1f} N; in-air force {base:.2f} N)')
         arm.move_joints(q_up, args.joint_speed / 3)
