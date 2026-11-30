@@ -88,6 +88,7 @@ def _erase_settings(ss, backend: str) -> JobSettings:
                        speed_mm_s=float(ss.erase_speed), travel_mm_s=float(ss.travel_speed), lift_mm=float(ss.lift_mm),
                        robot_ip=ss.robot_ip,
                        extra={"eraser_width_mm": float(ss.eraser_mm), "station": station_settings(ss),
+                              "home_after": bool(ss.erase_home_after),
                               "sim_speed": float(ss.sim_speed), "sim_fps": int(ss.sim_fps),
                               "dry_run": bool(ss.dry_run), "dry_height": float(ss.dry_height_mm) / 1000,
                               **state.real_controller(ss),
@@ -115,6 +116,9 @@ def _sidebar(st):
                              "the robot presses the pad deeper or lifts it to keep this force. Impedance control: "
                              "the push force. Keep it at least 2 N below the force stop (Robot mode, 20 N).")
         c2.number_input("Speed (mm/s)", 10.0, 200.0, step=5.0, key="erase_speed")
+        st.toggle("Back to the home pose afterwards", key="erase_home_after",
+                  help="After a finished erase run on the robot, the arm goes back to the home pose (Robot mode -> "
+                       "Home pose), where the camera sees the board for the check photo.")
         st.number_input("Rounds at most", 1, 10, step=1, key="max_rounds",
                         help="How often Erase the rest is offered before giving up.")
         st.toggle("Live camera", key="live_cam")

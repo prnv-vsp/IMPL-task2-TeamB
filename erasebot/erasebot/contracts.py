@@ -100,6 +100,8 @@ class RunStatus:
     force_n: float | None = None
     log: list[str] = field(default_factory=list)
     forces: list[tuple[float, float]] = field(default_factory=list)   # (robot time s, force along the normal N)
+    force_target: float | None = None       # N, the force the job aims for (eraser force control), for the plot
+    force_stop: float | None = None         # N, the job's force stop, for the plot
 
     @property
     def running(self) -> bool:

@@ -93,7 +93,7 @@ def run_panel(st, *, on_finish=None) -> None:
     ss = st.session_state
 
     running = (current_status(ss) or _Idle).running
-    fps = int(ss.get("sim_fps", 10)) if ss.get("run_backend") == "sim" else 4
+    fps = int(ss.get("sim_fps", 10)) if ss.get("run_backend") == "sim" else 5
 
     @st.fragment(run_every=1.0 / fps if running else None)
     def live():
@@ -114,13 +114,13 @@ def run_panel(st, *, on_finish=None) -> None:
             st.progress(min(max(status.progress, 0.0), 1.0), text=text)
             if status.state == "error":
                 st.error(status.message)
+            runner = _runner(ss)
+            image = runner.sim_view() if hasattr(runner, "sim_view") else None
+            if status.forces:                                    # live: above the log
+                force_chart(st, status, wide=image is None)
             if status.log:
                 with st.expander("Job log", expanded=status.state == "error"):
                     st.code("\n".join(status.log[-40:]), language=None)
-            runner = _runner(ss)
-            image = runner.sim_view() if hasattr(runner, "sim_view") else None
-            if status.forces:
-                force_chart(st, status, wide=image is None)
             if image is not None:
                 st.image(image, width="stretch", caption="MuJoCo simulation (the pen is shown as the duster)")
         seen = ss.get("run_seen")
@@ -136,13 +136,28 @@ def run_panel(st, *, on_finish=None) -> None:
 
 
 def force_chart(st, status, wide=True):
-    """Live force along the board normal: the current value and the last seconds as a curve."""
+    """Live force along the board normal: the current value, the target, and the last seconds as a curve with the
+    target (dashed) and the force stop (red)."""
+    import altair as alt
     import pandas as pd
+    target, stop = getattr(status, "force_target", None), getattr(status, "force_stop", None)
     t, f = zip(*status.forces)
     c1, c2 = st.columns([1, 4] if wide else [1, 3], vertical_alignment="center")
     c1.metric("Force on the board", f"{status.force_n or 0.0:.1f} N",
-              help="Along the board normal, 20 ms average. The safety stop is at 25 N.")
-    c2.line_chart(pd.DataFrame({"time (s)": t, "force (N)": f}), x="time (s)", y="force (N)", height=150)
+              delta=None if target is None else f"target {target:g} N", delta_color="off",
+              help="Along the board normal, 20 ms average, against the in-air value. Dashed: the force the "
+                   "eraser is held at. Red: the force stop.")
+    df = pd.DataFrame({"time (s)": t, "force (N)": f})
+    top = max(max(f) * 1.1, (stop or 0.0) + 1.0, (target or 0.0) * 1.3, 5.0)
+    y = alt.Y("force (N):Q", scale=alt.Scale(domain=[0, top]))
+    layers = [alt.Chart(df).mark_line(color="#4c78a8").encode(x=alt.X("time (s):Q", scale=alt.Scale(zero=False)), y=y)]
+    if target is not None:
+        layers.append(alt.Chart(pd.DataFrame({"y": [target]})).mark_rule(strokeDash=[6, 4], color="#2ca02c")
+                      .encode(y=alt.Y("y:Q", scale=alt.Scale(domain=[0, top]))))
+    if stop is not None:
+        layers.append(alt.Chart(pd.DataFrame({"y": [stop]})).mark_rule(color="#d62728")
+                      .encode(y=alt.Y("y:Q", scale=alt.Scale(domain=[0, top]))))
+    c2.altair_chart(alt.layer(*layers).properties(height=170), width="stretch")
 
 
 class _Idle:

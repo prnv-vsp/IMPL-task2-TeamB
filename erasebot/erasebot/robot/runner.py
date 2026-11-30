@@ -344,7 +344,10 @@ class ImpedanceRunner:
                                 + ("  <-- below 0.95: the loop is too slow / jittery" if sr < 0.95 else ""))
             for line in summary.splitlines():
                 self._log(line)
-            state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
+            if self.backend == "real" and reason == "done":
+                reason = self._home_after(job, robot, tool, reason)
+            state = "done" if reason == "done" or reason.startswith("erased") else \
+                ("stopped" if "user" in reason else "error")
             self._update(state=state, progress=1.0 if state == "done" else self._status.progress,
                          tool_down=False, message=f"{reason} ({time.time() - t_wall:.0f} s)")
             self._write_log(job, f"{state}: {reason}")
@@ -445,39 +448,10 @@ class ImpedanceRunner:
                               else plf.RealtimeConfig.kIgnore)
             robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
                                          [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
-            robot.set_joint_impedance([3000.0, 3000.0, 3000.0, 2500.0, 2500.0, 2000.0, 2000.0])
             recover_if_needed(robot, self._log)
-            q0 = np.asarray(robot.read_once().q, float)
-            target = home.load()
-            q1 = home.q_rad(target["q_deg"])
-            problems = check(q0, q1, home.LIMITS_DEG)
-            if problems:
-                raise RuntimeError("Not started: " + "; ".join(problems) + ".")
-            T = duration(q0, q1)
-            path = MinJerkPath(q0, q1, T)
-            self._log(f"home pose {np.round(target['q_deg'], 1).tolist()} ({target['source']}), "
-                      f"largest joint change {np.degrees(np.max(np.abs(q1 - q0))):.0f}°, {T:.1f} s")
-            self._update(message="moving to the home pose", forces=[])
-            ctrl = robot.start_joint_position_control(plf.ControllerMode.JointImpedance)
-            t = 0.0
-            while True:
-                state, period = ctrl.readOnce()
-                dt = period.to_sec()
-                t += dt
-                if self._stop.is_set():
-                    path.stop(t)
-                q, finished = path.step(t, dt)
-                cmd = plf.JointPositions(q.tolist())
-                cmd.motion_finished = finished
-                ctrl.writeOnce(cmd)
-                if int(t * 1000) % 50 == 0:
-                    self._update(progress=path.progress, message="moving to the home pose"
-                                 + (" (stopping)" if path.t_stop is not None else ""))
-                if finished:
-                    break
-            reason = "done" if path.progress >= 1.0 else "stopped by the user"
+            reason, progress = self._move_home(robot)
             state = "done" if reason == "done" else "stopped"
-            self._update(state=state, progress=path.progress, message=f"{reason} ({time.time() - t_wall:.0f} s)")
+            self._update(state=state, progress=progress, message=f"{reason} ({time.time() - t_wall:.0f} s)")
             self._write_log(job, f"{state}: {reason}")
         except Exception as exc:
             why = ""
@@ -488,6 +462,58 @@ class ImpedanceRunner:
             msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
             self._update(state="error", message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+
+    def _move_home(self, robot) -> tuple[str, float]:
+        """Joint move to the home pose (config/robot_home.json): the robot's own joint position controller, a slow
+        minimum-jerk path, a smooth stop on the stop button. robot: a connected pylibfranka.Robot.
+        Returns (reason, progress 0..1)."""
+        import pylibfranka as plf
+        from . import home
+        from .joint_move import MinJerkPath, check, duration
+        robot.set_joint_impedance([3000.0, 3000.0, 3000.0, 2500.0, 2500.0, 2000.0, 2000.0])
+        q0 = np.asarray(robot.read_once().q, float)
+        target = home.load()
+        q1 = home.q_rad(target["q_deg"])
+        problems = check(q0, q1, home.LIMITS_DEG)
+        if problems:
+            raise RuntimeError("Not moving home: " + "; ".join(problems) + ".")
+        T = duration(q0, q1)
+        path = MinJerkPath(q0, q1, T)
+        self._log(f"home pose {np.round(target['q_deg'], 1).tolist()} ({target['source']}), "
+                  f"largest joint change {np.degrees(np.max(np.abs(q1 - q0))):.0f}°, {T:.1f} s")
+        self._update(message="moving to the home pose", forces=[], force_target=None)
+        ctrl = robot.start_joint_position_control(plf.ControllerMode.JointImpedance)
+        t = 0.0
+        while True:
+            state, period = ctrl.readOnce()
+            dt = period.to_sec()
+            t += dt
+            if self._stop.is_set():
+                path.stop(t)
+            q, finished = path.step(t, dt)
+            cmd = plf.JointPositions(q.tolist())
+            cmd.motion_finished = finished
+            ctrl.writeOnce(cmd)
+            if int(t * 1000) % 50 == 0:
+                self._update(progress=path.progress, message="moving to the home pose"
+                             + (" (stopping)" if path.t_stop is not None else ""))
+            if finished:
+                break
+        return ("done" if path.progress >= 1.0 else "stopped by the user"), path.progress
+
+    def _home_after(self, job, robot, tool, reason) -> str:
+        """After a finished erase run: back to the home pose (Erase mode, "Back to home afterwards")."""
+        if tool != "eraser" or reason != "done" or not job.settings.extra.get("home_after", True) \
+                or self._stop.is_set():
+            return reason
+        r = getattr(robot, "robot", robot)
+        try:
+            self._log("erasing done: back to the home pose")
+            home_reason, _ = self._move_home(r)
+            return reason if home_reason == "done" else f"erased; {home_reason} on the way home"
+        except Exception as exc:
+            self._log(f"WARNING: could not go home: {type(exc).__name__}: {exc}")
+            return f"erased; not moved home ({exc})"
 
     def _run_pick(self, job: Job):
         """Real robot: pick a tool found by its marker (erasebot/robot/pick.py), or only move the camera above it
@@ -800,7 +826,8 @@ class ImpedanceRunner:
                          f"press {press * 1000:g} mm into the board, no push force")
                       + f", tool tip {tip * 1000:.0f} mm below the TCP, force stop {max_force:g} N, "
                         f"plan {plan.duration:.1f} s")
-            self._update(message="moving to the start", forces=[])
+            self._update(message="moving to the start", forces=[], force_stop=max_force, force_target=None)
+            limiter = None
 
             def on_status(t, tau, Tm, f_rel, stopping):
                 x, y, h = _ui_xyh(job.board, board, Tm[:3, 3])
@@ -808,6 +835,8 @@ class ImpedanceRunner:
                 msg = ("stopping" if stopping else "moving to the start" if k < 0 and tau < plan.duration / 2
                        else "moving away from the board" if k < 0 else
                        f"stroke {k + 1}/{len(strokes)}" + (" (dry run)" if dry else ""))
+                if limiter is not None and limiter.f_air is not None and limiter.f_filt is not None:
+                    f_rel = limiter.f_filt - limiter.f_air     # against the in-air value learnt above the board
                 with self._lock:
                     fh = self._status.forces
                     fh.append((round(t, 3), round(max(f_rel, 0.0), 2)))
@@ -833,6 +862,7 @@ class ImpedanceRunner:
                     f_set = max_force - 2.0
                     self._log(f"eraser force set to {f_set:g} N (2 N below the force stop {max_force:g} N)")
                 limiter = ContactForceLimiter(board.height, board.normal, f_set)
+                self._update(force_target=f_set)
                 self._log(f"eraser force {f_set:g} N (Erase mode -> Force): while wiping the pad is pressed deeper "
                           f"(up to {limiter.max_down * 1000:.0f} mm) or lifted (up to {limiter.max_up * 1000:.0f} mm) "
                           "to press with it")
@@ -852,7 +882,10 @@ class ImpedanceRunner:
                           f" | peak force {max(log['f'].max(), 0.0):.1f} N")
                 if len(log["t"]) > 20:
                     self._log(tremble_text({"t": log["t"], "pos": log["pos"]}, board.normal))
-            state = "done" if reason == "done" else ("stopped" if "user" in reason else "error")
+            if reason == "done":
+                reason = self._home_after(job, robot, tool, reason)
+            state = "done" if reason == "done" or reason.startswith("erased") else \
+                ("stopped" if "user" in reason else "error")
             self._update(state=state, progress=1.0 if state == "done" else self._status.progress, tool_down=False,
                          message=f"{reason} ({time.time() - t_wall:.0f} s)")
             self._write_log(job, f"{state}: {reason}")
