@@ -109,6 +109,8 @@ class ImpedanceRunner:
             return self._run_relative(job)
         if job.settings.extra.get("mode") == "home":
             return self._run_home(job)
+        if job.settings.extra.get("mode") == "pick":
+            return self._run_pick(job)
         if (self.backend == "real" and job.settings.extra.get("control_mode") == "position"
                 and job.settings.extra.get("mode") != "touch"):
             return self._run_position(job)
@@ -435,6 +437,96 @@ class ImpedanceRunner:
             self._update(state="error", message=msg)
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
 
+    def _run_pick(self, job: Job):
+        """Real robot: pick a tool found by its marker (erasebot/robot/pick.py), or only move the camera above it
+        (phase "look"). EE = hand TCP; every move with the robot's Cartesian pose controller."""
+        t_wall = time.time()
+        robot = None
+        try:
+            from . import pick as P
+            from .gripper_link import expected as grip_expected
+            from .pose import recover_if_needed
+            from .pose_runner import as_T, run_pose_control
+            from .. import calibration
+            self.result = None
+            st, ex = job.settings, job.settings.extra
+            tool, phase = st.tool, ex.get("phase", "pick")
+            marker = np.asarray(ex["marker_base"], float)
+            self._update(message="connecting to the robot (FCI)")
+            link.franka_robot_class()
+            import pylibfranka as plf
+            robot = plf.Robot(st.robot_ip, plf.RealtimeConfig.kEnforce if link.realtime_kernel()
+                              else plf.RealtimeConfig.kIgnore)
+            robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
+                                         [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
+            robot.set_cartesian_impedance([3000.0, 3000.0, 3000.0, 300.0, 300.0, 300.0])
+            robot.set_EE(np.eye(4).reshape(-1, order="F").tolist())          # O_T_EE = the hand TCP
+            recover_if_needed(robot, self._log)
+
+            def read_pose():
+                return as_T(robot.read_once().O_T_EE_c)
+
+            def run_line(plan, max_force, what):
+                self._update(message=what, forces=[])
+
+                def on_status(t, tau, Tm, f_rel, stopping):
+                    with self._lock:
+                        fh = self._status.forces
+                        fh.append((round(t, 3), round(max(f_rel, 0.0), 2)))
+                        while fh and fh[0][0] < t - FORCE_HISTORY_S:
+                            fh.pop(0)
+                    self._update(force_n=max(f_rel, 0.0), message=what + (" (stopping)" if stopping else ""))
+
+                reason, _ = run_pose_control(
+                    lambda: robot.start_cartesian_pose_control(plf.ControllerMode.CartesianImpedance),
+                    plan, P.UP, max_force, self._stop.is_set, on_status, settle_s=0.3)
+                self._log(f"{what}: {reason}")
+                return reason
+
+            if phase == "look":
+                p, R = P.look_target(marker, read_pose()[:3, :3], calibration.T_hand_camera(), P.LOOK_HEIGHT)
+                ok, reason = P.move_to(read_pose, run_line, p, R, "camera above the marker")
+                msg = (f"camera {P.LOOK_HEIGHT * 1000:.0f} mm above the {tool} marker: locate it again"
+                       if ok else reason)
+            else:
+                gripper = plf.Gripper(st.robot_ip)
+                config = link.core()[0]
+                exp = grip_expected(tool)
+                force = float(ex.get("grasp_force", config.GRIP_FORCE))
+
+                def gripper_open():
+                    gripper.move(0.040, 0.05)
+
+                def gripper_grasp():
+                    if exp is None:                       # width not known yet: hold whatever is there
+                        gripper.grasp(0.0, 0.02, force, 0.0, 0.080)
+                    else:
+                        gripper.grasp(exp[0], 0.02, force, exp[1], exp[1])
+                    g = gripper.read_once()
+                    held = bool(g.is_grasped) and (exp is None or abs(g.width - exp[0]) <= exp[1])
+                    return held, float(g.width)
+
+                below = float(ex.get("grasp_below_m", P.GRASP_BELOW_MARKER))
+                ok, msg = P.pick(read_pose, run_line, gripper_open, gripper_grasp, P.grasp_point(marker, below),
+                                 self._log)
+                if ok:
+                    self.result = {"held_tool": tool}
+            reason = msg
+            state = "done" if ok else ("stopped" if "user" in msg else "error")
+            self._update(state=state, progress=1.0 if ok else self._status.progress,
+                         message=f"{reason} ({time.time() - t_wall:.0f} s)")
+            self._write_log(job, f"{state}: {reason}")
+        except Exception as exc:
+            why = ""
+            try:
+                from .pose import errors_text
+                why = errors_text(robot.read_once().last_motion_errors) if robot is not None else ""
+            except Exception:
+                pass
+            msg = f"{type(exc).__name__}: {exc}" + (f" | robot: {why}" if why else "")
+            self._update(state="error", message=msg)
+            self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
+
     def _run_position(self, job: Job):
         """Real robot, position control like DrawBot: the robot's own Cartesian pose controller follows the plan,
         the tool goes `press depth` into the board, no push force (erasebot/robot/pose_runner.py)."""
@@ -527,18 +619,24 @@ class ImpedanceRunner:
             self._write_log(job, f"error: {msg}\n{traceback.format_exc()}")
 
     def _check_tool(self, job, tool, dry):
-        """Real robot: the station says the right tool is held; an eraser must really be grasped."""
+        """Real robot: the gripper must really hold the tool (grasped, at the tool's width). This decides, not the
+        UI's "In the gripper now" (Station mode): a tool put in by hand or grasped from Desk is not known to the UI,
+        so a mismatch there is only logged."""
         if dry:
             return
-        if job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
-            raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now').")
-        if tool == "eraser":
-            from .gripper_link import status as gripper_status
-            g = gripper_status(job.settings.robot_ip, "eraser")
-            self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']}")
-            if not g["ok"]:
-                raise RuntimeError(f"The eraser is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']}"
-                                   f" (expected {g['expected_mm']:.1f} ± {g['tol_mm']:.0f} mm). Grasp it (Station mode).")
+        from .gripper_link import status as gripper_status
+        g = gripper_status(job.settings.robot_ip, tool)
+        exp = ("any width (not measured yet)" if g["expected_mm"] is None
+               else f"{g['expected_mm']:.1f} ± {g['tol_mm']:.0f} mm")
+        self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']} ({tool}: {exp})")
+        if not g["ok"]:
+            raise RuntimeError(f"The {tool} is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']} "
+                               f"(expected {exp}). Put it in the V of the fingers and Grasp (Station mode, "
+                               f"'Tool in the fingers': {tool}).")
+        ui = job.settings.extra.get("station", {}).get("held_tool")
+        if ui != (job.settings.pen if tool == "pen" else tool):
+            self._log(f"note: Station mode says '{ui}' is in the gripper; the gripper holds the {tool}'s width, "
+                      "going on")
 
     def _write_log(self, job, text):
         """Every job's outcome (and the traceback of an error) in logs/robot_runs.log, for later diagnosis."""
@@ -563,17 +661,7 @@ class ImpedanceRunner:
                           + ", ".join(f"{v:.2f}" for v in robot.model.dof_frictionloss[:7]) + " Nm")
             return robot
         FrankaRobot = link.franka_robot_class()
-        if not dry and job.settings.extra.get("station", {}).get("held_tool") != (job.settings.pen if tool == "pen" else tool):
-            raise RuntimeError(f"The gripper does not hold the {tool} (Station mode: 'In the gripper now'). "
-                               "Pick and place comes next.")
-        if tool == "eraser" and not dry:
-            from .gripper_link import status as gripper_status
-            g = gripper_status(job.settings.robot_ip, "eraser")
-            self._log(f"gripper {g['width_mm']:.1f} mm, grasped {g['grasped']}")
-            if not g["ok"]:
-                raise RuntimeError(f"The eraser is not held: gripper at {g['width_mm']:.1f} mm, grasped {g['grasped']} "
-                                   f"(expected {g['expected_mm']:.1f} ± {g['tol_mm']:.0f} mm). Put the handle in the "
-                                   "V of the fingers and Grasp (Station mode).")
+        self._check_tool(job, tool, dry)
         robot = FrankaRobot(job.settings.robot_ip)
         from .pose import recover_if_needed
         recover_if_needed(robot.robot, self._log)

@@ -82,14 +82,36 @@ def _store(ss, slots: dict, source: str, replace: bool):
         "success", f"Slot {', '.join(map(str, sorted(slots)))} calibrated ({source}).")
 
 
+def _robot_state(ss):
+    """The robot state now (the pose monitor's if it runs, else a short read-only connection)."""
+    import time
+    from ..robot.pose import MONITOR, connect
+    if MONITOR.running and MONITOR.ip == ss.robot_ip and MONITOR.raw is not None:
+        time.sleep(0.15)                                   # the monitor refreshes at 10 Hz
+        return MONITOR.raw
+    robot, _ = connect(ss.robot_ip)
+    try:
+        return robot.read_once()
+    finally:
+        del robot
+
+
 def _camera_view(ss, marker_id: int):
-    """The newest frame and the corners of one marker, or an error text."""
+    """The newest frame and the corners of one marker, or an error text. A real camera frame gets its pose from
+    the robot pose now (FK + the hand-camera transform, as the board calibration)."""
+    from dataclasses import replace
     try:
         frame = services.frame(ss.camera_source, state.board(ss), max_age_s=0.0)
     except services.NotAvailable as exc:
         return None, None, str(exc)
     if frame is None:
         return None, None, "The camera returned no image."
+    if frame.T_base_camera is None and frame.K is not None:
+        try:
+            from .. import calibration
+            frame = replace(frame, T_base_camera=calibration.camera_pose(_robot_state(ss)))
+        except Exception as exc:
+            return frame, None, f"Camera pose needs the robot pose: {exc}. Robot on, FCI on, IP right?"
     found = detect_markers(frame.image, ids_wanted=(marker_id,))
     if marker_id not in found:
         return frame, None, f"Marker {marker_id} is not in view. Move the camera above it."
@@ -131,20 +153,80 @@ def _locate_pen(ss):
     _store(ss, {targets[0]: grasp}, "pen marker", replace=False)
 
 
-def _locate_eraser(ss):
-    frame, corners, error = _camera_view(ss, int(ss.eraser_marker_id))
-    if error:
-        ss.msg = ("warning", error)
+def _locate_eraser(ss) -> bool:
+    """Marker centre of the eraser in the base frame (Yash: only its position is used, the hand comes straight
+    down). Median over a few frames; the robot must stand still."""
+    import numpy as np
+    from ..robot import pick
+    mid, size = int(ss.eraser_marker_id), float(ss.eraser_marker_mm)
+    poses, last_error = [], None
+    for _ in range(3):
+        frame, corners, error = _camera_view(ss, mid)
+        if error:
+            last_error = error
+            continue
+        try:
+            T = frame.T_base_camera @ station.marker_pose_in_camera(corners, size, frame.K, frame.dist)
+        except ValueError as exc:
+            last_error = str(exc)
+            continue
+        poses.append((T, frame.T_base_camera))
+    if not poses:
+        ss.msg = ("warning", last_error or f"Marker {mid} not found.")
+        return False
+    T, T_bc = poses[len(poses) // 2]
+    if T[2, 2] < 0.7:
+        ss.msg = ("error", "The eraser marker does not face up (tilted more than 45°): wrong marker or the eraser "
+                           "is not lying flat.")
+        return False
+    p = np.median([P[:3, 3] for P, _ in poses], axis=0)
+    g = pick.grasp_point(p, float(ss.eraser_grasp_below_mm) / 1000)
+    ss.eraser_marker_base = p.tolist()
+    ss.eraser_seen_from_m = float(np.linalg.norm(T_bc[:3, 3] - p))
+    ss.eraser_pose = [float(g[0]), float(g[1]), float(g[2]), float(np.arctan2(T[1, 0], T[0, 0]))]
+    state.log(ss, f"Eraser marker {mid} at {np.round(p, 4).tolist()} m (seen from {ss.eraser_seen_from_m:.2f} m)")
+    ss.msg = ("success", f"Eraser marker {mid} at x {p[0]:.3f}, y {p[1]:.3f}, z {p[2]:.3f} m, seen from "
+                         f"{ss.eraser_seen_from_m:.2f} m" + (" (Look closer for ~1 mm)" if ss.eraser_seen_from_m > 0.3
+                                                            else "") + ".")
+    return True
+
+
+def _pick_settings(ss, phase):
+    from ..contracts import JobSettings
+    from .drawing_page import station_settings
+    return JobSettings(backend="real", tool="eraser", pen=ss.pen, robot_ip=ss.robot_ip,
+                       extra={"mode": "pick", "phase": phase, "marker_base": list(ss.eraser_marker_base),
+                              "grasp_below_m": float(ss.eraser_grasp_below_mm) / 1000,
+                              "grasp_force": float(ss.grasp_force), "station": station_settings(ss)})
+
+
+def _pick_start(ss, phase):
+    """phase "look": camera straight above the located marker; "pick": grasp the eraser and lift it."""
+    from ..drawing.strokes import StrokeList
+    from . import widgets
+    if not _locate_eraser(ss):                            # always from the camera now, never an old position
+        return                                            # ss.msg says why
+    if phase == "pick" and ss.held_tool not in ("none", None):
+        ss.msg = ("warning", f"The gripper holds the {_label(ss.held_tool)} (Station: 'In the gripper now'). "
+                             "Put it away first, or set 'In the gripper now' to nothing.")
         return
-    try:
-        grasp = station.grasp_from_camera(corners, float(ss.eraser_marker_mm), float(ss.eraser_grasp_below_mm),
-                                          frame.K, frame.T_base_camera, frame.dist)
-    except ValueError as exc:
-        ss.msg = ("error", str(exc))
-        return
-    ss.eraser_pose = grasp.as_list()
-    state.log(ss, "Eraser located with its marker")
-    ss.msg = ("success", f"Eraser at x {grasp.x:.3f}, y {grasp.y:.3f}, z {grasp.z:.3f} m.")
+    board = state.board(ss)
+    widgets.start_job(ss, StrokeList(board.width_mm, board.height_mm, None, []), _pick_settings(ss, phase),
+                      "Look closer at the eraser" if phase == "look" else "Pick eraser")
+
+
+def _pick_finished(ss):
+    def done(status):
+        from . import widgets
+        name = ss.get("run_name", "")
+        if name == "Pick eraser":
+            res = getattr(widgets._runner(ss), "result", None)
+            if res and res.get("held_tool"):
+                ss.held_tool = res["held_tool"]
+                state.log(ss, "Eraser picked")
+        elif name == "Look closer at the eraser" and status.state == "done":
+            _locate_eraser(ss)                            # from close above: the accurate position
+    return done
 
 
 def _forget_slots(ss):
@@ -178,11 +260,25 @@ def page(st):
         st.caption("Lies free, not in the stand. Found by the marker on its top, picked from straight above.")
         c1, c2 = st.columns([1, 1], vertical_alignment="bottom")
         c1.number_input("Grasp below the marker (mm)", 0.0, 200.0, step=1.0, key="eraser_grasp_below_mm",
-                        help="From the marker surface down to where the fingers close on the adapter.")
-        c2.button("Locate eraser", on_click=_locate_eraser, args=(ss,), width="stretch")
-        if ss.get("eraser_pose"):
-            x, y, z, _ = ss.eraser_pose
-            st.caption(f"Last seen at x {x:.3f}, y {y:.3f}, z {z:.3f} m. Located again before each pick.")
+                        help="Hand TCP below the marker plane when grasped. 9 mm: the attachments' lip rests on the "
+                             "eraser's top face (= the marker), the hand TCP is 9 mm further down (Yash's CAD).")
+        c2.button("Locate eraser", on_click=_locate_eraser, args=(ss,), width="stretch",
+                  help="Find marker " + str(int(ss.eraser_marker_id)) + " in the camera image now (the robot "
+                       "standing still) and work out where it is from the robot pose.")
+        if ss.get("eraser_marker_base"):
+            x, y, z = ss.eraser_marker_base
+            st.caption(f"Marker at x {x:.3f}, y {y:.3f}, z {z:.3f} m, seen from {ss.eraser_seen_from_m or 0:.2f} m. "
+                       "Located again at each Look closer / Pick.")
+        st.checkbox("Area clear, hand on the stop", key="safe_pick")
+        p1, p2 = st.columns(2)
+        p1.button("Look closer", on_click=_pick_start, args=(ss, "look"), width="stretch",
+                  disabled=not ss.get("safe_pick"),
+                  help=f"Move the camera {200} mm straight above the eraser marker and locate it again from "
+                       "there (~1 mm instead of a few mm). Needs the marker in view now.")
+        p2.button("Pick eraser", on_click=_pick_start, args=(ss, "pick"), width="stretch", type="primary",
+                  disabled=not ss.get("safe_pick"),
+                  help="Locate the marker, open the gripper, go 10 cm above the eraser, straight down at 2 cm/s "
+                       "(stops at 5 N: something in the way), grasp at the eraser's width, lift 12 cm.")
         st.markdown("**Gripper (Franka Hand)**")
         from ..robot import gripper_link
         widths = gripper_link.saved()
@@ -213,12 +309,15 @@ def page(st):
         st.markdown("**Test**")
         c1, c2, c3 = st.columns(3)
         c1.button("Pick pen", on_click=_needs_robot, args=(ss, "Picking"), width="stretch")
-        c2.button("Pick eraser", on_click=_needs_robot, args=(ss, "Picking"), width="stretch")
+        c2.button("Pick eraser", on_click=_pick_start, args=(ss, "pick"), width="stretch",
+                  disabled=not ss.get("safe_pick"))
         c3.button("Put back", on_click=_needs_robot, args=(ss, "Putting back"), width="stretch",
                   disabled=ss.held_tool == "none")
     with right, st.container(border=True):
         st.markdown("**Markers seen by the camera**")
         _tool_markers(st)
+    from . import widgets
+    widgets.run_panel(st, on_finish=_pick_finished(ss))
 
 
 def _sidebar(st):
