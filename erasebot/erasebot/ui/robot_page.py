@@ -125,7 +125,7 @@ def page(st):
             c1.number_input("Press depth (mm)", 0.0, 5.0, step=0.5, key="press_mm",
                             help="How far the tool goes into the board while drawing / erasing. The pen holder "
                                  "spring turns this into the contact force (DrawBot: 0 to 1 mm).")
-            c2.number_input("Force stop (N)", 3.0, 25.0, step=1.0, key="position_max_force",
+            c2.number_input("Force stop (N)", 3.0, 28.0, step=1.0, key="position_max_force",
                             help="Above this force along the board normal the path slows down to a stop.")
             c1, c2 = st.columns(2)
             c1.radio("Corners", ["smooth", "stop"], key="position_corners",

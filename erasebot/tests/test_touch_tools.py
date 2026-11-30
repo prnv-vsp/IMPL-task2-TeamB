@@ -93,5 +93,54 @@ class EraserPlaneTests(unittest.TestCase):
             self.assertIsNone(state.board(ss).T_base_drawing_eraser)
 
 
+class StandardCalibrationTests(unittest.TestCase):
+    """config/board_calibration.yaml (tracked, the team's standard) -> config/board_calibration.local.yaml."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.shared = Path(self.dir.name) / "board_calibration.yaml"
+        self.local = Path(self.dir.name) / "board_calibration.local.yaml"
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def write(self, path, stamp, eraser=False, extra=None):
+        d = {"T_base_drawing": _T().tolist(), "stamp": stamp, **(extra or {})}
+        if eraser:
+            d["T_base_drawing_eraser"] = _T(0.014).tolist()
+            d["touch_eraser"] = {"method": "test"}
+        path.write_text(yaml.safe_dump(d))
+
+    def test_no_local_copies_the_standard(self):
+        self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
+        self.assertIn("copied", calibration.sync_from_shared(self.shared, self.local))
+        self.assertIn("T_base_drawing_eraser", yaml.safe_load(self.local.read_text()))
+
+    def test_newer_standard_replaces_an_older_local(self):
+        self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
+        self.write(self.local, "2026-11-23 14:27:56")
+        self.assertIn("newer", calibration.sync_from_shared(self.shared, self.local))
+        self.assertEqual(yaml.safe_load(self.local.read_text())["stamp"], "2026-11-30 13:02:56")
+
+    def test_same_camera_calibration_gets_the_eraser_plane_and_keeps_its_pen_touch(self):
+        self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
+        self.write(self.local, "2026-11-30 13:02:56", extra={"touch": {"method": "pen, on the PC"}})
+        self.assertIn("eraser", calibration.sync_from_shared(self.shared, self.local))
+        d = yaml.safe_load(self.local.read_text())
+        self.assertIn("T_base_drawing_eraser", d)
+        self.assertEqual(d["touch"]["method"], "pen, on the PC")
+
+    def test_newer_local_calibration_is_kept(self):
+        self.write(self.shared, "2026-11-30 13:02:56", eraser=True)
+        self.write(self.local, "2026-12-02 09:00:00")
+        self.assertIn("kept", calibration.sync_from_shared(self.shared, self.local))
+        self.assertNotIn("T_base_drawing_eraser", yaml.safe_load(self.local.read_text()))
+
+    def test_the_standard_in_the_repo_is_valid(self):
+        g = BoardGeometry.from_calibration(calibration.SHARED_CONFIG)
+        self.assertIsNotNone(g.T_base_drawing_eraser)
+        self.assertGreater(g.width_mm, 300)
+
+
 if __name__ == "__main__":
     unittest.main()

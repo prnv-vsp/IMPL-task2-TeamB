@@ -29,11 +29,11 @@ DEFAULTS = {
     "stand_method": "teach", "stand_slots": {}, "stand_source": None, "eraser_pose": None, "eraser_marker_base": None,
     "eraser_seen_from_m": None, "safe_pick": False,
     "stand_marker_id": 6, "stand_marker_mm": 30.0, "stand_pitch_mm": 50.0, "stand_first_x_mm": 40.0,
-    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 9.0, "eraser_tip_mm": 31.0,
+    "stand_first_y_mm": 0.0, "stand_grasp_h_mm": 60.0, "pen_grasp_below_mm": 25.0, "eraser_grasp_below_mm": 9.0, "eraser_tip_mm": 40.4,
     # robot (Robot mode)
     "dry_run": False, "dry_height_mm": 50.0, "real_gain_scale": 0.5, "real_rot_gain_scale": 0.5, "real_ki": 0.0, "real_speed_scale": 1.0, "real_settle_s": 1.5,
     "sim_use_real_controller": True, "sim_friction": 1.0,
-    "control_mode": "position", "press_mm": 1.0, "position_max_force": 15.0, "position_corners": "smooth",
+    "control_mode": "position", "press_mm": 1.0, "position_max_force": 20.0, "position_corners": "smooth",
     "corner_cut_mm": 0.8,
     "rel_square_mm": 100.0, "rel_square_speed": 100.0, "sim_backend": "sim", "sim_speed": 4.0, "sim_fps": 10, "sim_display": "app", "cam_fps": 5, "robot_ip": "172.16.0.2", "camera_source": "auto",
     "log": [], "msg": None,

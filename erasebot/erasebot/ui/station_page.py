@@ -270,7 +270,7 @@ def page(st):
             st.caption(f"Marker at x {x:.3f}, y {y:.3f}, z {z:.3f} m, seen from {ss.eraser_seen_from_m or 0:.2f} m. "
                        "Located again at each Look closer / Pick.")
         st.number_input("Eraser pad below the hand TCP (mm)", 10.0, 250.0, step=1.0, key="eraser_tip_mm",
-                        help="Measure with a ruler: from the hand TCP (the middle between the fingertips' inner faces, at their tip) down to the eraser pad face. Too short and the pad hits the board while the robot thinks it is still above it (CAD duster: 31 mm).")
+                        help="Measure with a ruler: from the hand TCP (the middle between the fingertips' inner faces, at their tip) down to the eraser pad face. Too short and the pad hits the board while the robot thinks it is still above it (measured on the FR3 by Yash's touch-off: 40.4 mm).")
         st.checkbox("Area clear, hand on the stop", key="safe_pick")
         p1, p2 = st.columns(2)
         p1.button("Look closer", on_click=_pick_start, args=(ss, "look"), width="stretch",

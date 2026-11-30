@@ -21,16 +21,40 @@ import numpy as np
 from .board import MARKER_IDS
 
 # The board calibration this PC uses: config/board_calibration.local.yaml, NOT tracked by git, so a "git pull" never
-# overwrites or blocks it. config/board_calibration.yaml (tracked) is only the starting point: copied once to the
-# local file when there is none yet (the lab PC's calibration carries over without anything to type).
+# overwrites or blocks it. config/board_calibration.yaml (tracked) is the team's standard (the lab calibration):
+# taken over when there is no local file or the standard is newer (its stamp), and its eraser plane is added to a
+# local file made from the same camera calibration that has none yet.
 SHARED_CONFIG = Path(__file__).resolve().parents[1] / "config" / "board_calibration.yaml"
 CONFIG = SHARED_CONFIG.with_name("board_calibration.local.yaml")
-if not CONFIG.exists() and SHARED_CONFIG.exists():
-    try:
-        import shutil
-        shutil.copyfile(SHARED_CONFIG, CONFIG)
-    except OSError:
-        pass
+ERASER_KEYS = ("T_base_drawing_eraser", "touch_eraser")
+
+
+def sync_from_shared(shared: Path = SHARED_CONFIG, local: Path = CONFIG) -> str:
+    """Bring the local calibration up to the team's standard where that is newer. Returns what was done."""
+    import shutil
+    import yaml
+    if not shared.exists():
+        return "no standard"
+    if not local.exists():
+        shutil.copyfile(shared, local)
+        return "copied the standard"
+    s, l = yaml.safe_load(shared.read_text()) or {}, yaml.safe_load(local.read_text()) or {}
+    s_stamp, l_stamp = str(s.get("stamp", "")), str(l.get("stamp", ""))
+    if s_stamp > l_stamp:
+        shutil.copyfile(shared, local)
+        return f"took the newer standard ({s_stamp} > {l_stamp})"
+    if s_stamp == l_stamp and ERASER_KEYS[0] in s and ERASER_KEYS[0] not in l:
+        for k in ERASER_KEYS:
+            l[k] = s[k]
+        local.write_text(yaml.safe_dump(l, sort_keys=False))
+        return "added the standard's eraser plane"
+    return "kept the local calibration"
+
+
+try:
+    sync_from_shared()
+except Exception:                                          # never stop the app over this
+    pass
 EDGE_MARGIN_PX = 15          # markers with a corner this close to the image edge are not trusted (Yash)
 STILL_RAD = 0.002            # max joint change while the frames are taken
 

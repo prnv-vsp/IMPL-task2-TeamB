@@ -36,6 +36,10 @@ PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated boar
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
 # pen: MEASURE; eraser: the UI's "Eraser pad below the hand TCP" (job extra eraser_tip_mm), else Pranav's CAD duster
 TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}
+POSITION_MAX_FORCE = 20.0       # N, position control: force stop along the board normal (UI "Force stop")
+POSITION_REFLEX_CART = [30.0, 30.0, 30.0, 25.0, 25.0, 25.0]        # N / Nm, the robot's reflex in position control
+POSITION_REFLEX_JOINT_NM = [30.0, 30.0, 28.0, 28.0, 24.0, 20.0, 16.0]
+ERASER_TIP_BELOW_TCP = 0.0404   # m, measured by Yash's duster touch-off on the FR3 (2026-11-30); the CAD said 31 mm
 TOUCH_POSE_MAX_SPEED = 0.005  # m/s: touch descents in pose control start/stop without a ramp (a velocity step)
 TOUCH_POSE_TRAVEL = 0.15      # m/s average between the touch points (min-jerk peak ~0.28 m/s), as drawing's travel
 TOUCH_POSE_NEAR = 0.01       # m/s average for the move down to where the descent starts (a too long tool hits there)
@@ -48,7 +52,7 @@ def tool_tip(tool: str, extra: dict) -> float:
     if tool == "eraser":
         if extra.get("eraser_tip_mm"):
             return float(extra["eraser_tip_mm"]) / 1000
-        return float(link.core()[0].DUSTER_PAD_BELOW_TCP)
+        return ERASER_TIP_BELOW_TCP
     return TOOL_TIP_BELOW_TCP["pen"]
 
 
@@ -642,7 +646,7 @@ class ImpedanceRunner:
             tool = "eraser" if any(s.tool == "eraser" for s in strokes) else "pen"
             board = link.board_for(job.board, "real", tool)
             press = float(st.extra.get("press_mm", 1.0)) / 1000
-            max_force = float(st.extra.get("position_max_force", 15.0))
+            max_force = float(st.extra.get("position_max_force", POSITION_MAX_FORCE))
             scale = float(st.extra.get("real_speed_scale", 1.0))
             ms = MotionSettings(push_n=0.0, speed=st.speed_mm_s / 1000 * scale,
                                 travel=min(st.travel_mm_s / 1000 * scale, REAL_TRAVEL_MAX),
@@ -656,8 +660,10 @@ class ImpedanceRunner:
             import pylibfranka as plf
             robot = plf.Robot(st.robot_ip, plf.RealtimeConfig.kEnforce if link.realtime_kernel()
                               else plf.RealtimeConfig.kIgnore)
-            robot.set_collision_behavior([20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0], [20.0, 20.0, 18.0, 18.0, 16.0, 14.0, 12.0],
-                                         [20.0, 20.0, 20.0, 25.0, 25.0, 25.0], [20.0, 20.0, 20.0, 25.0, 25.0, 25.0])
+            # reflex thresholds above the force stop: the stop slows the path down smoothly first, the reflex is the
+            # backup (with the defaults' 20 N the reflex fired together with a 20 N force stop)
+            robot.set_collision_behavior(POSITION_REFLEX_JOINT_NM, POSITION_REFLEX_JOINT_NM,
+                                         POSITION_REFLEX_CART, POSITION_REFLEX_CART)
             # Franka's internal Cartesian stiffness for the pose controller: 3000 N/m (as move_x.py), so pressing the
             # tool 1 mm into a rigid board costs at most ~3 N even without the pen holder's spring
             robot.set_cartesian_impedance([3000.0, 3000.0, 3000.0, 300.0, 300.0, 300.0])
