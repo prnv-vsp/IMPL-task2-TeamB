@@ -64,11 +64,11 @@ def _calibrate_camera(ss):
                        "residuals": cal.residuals_mm, "frames": cal.frames_used}
     state.log(ss, f"Board calibrated with the camera: {geometry.width_mm:.1f} × {geometry.height_mm:.1f} mm")
     ss.msg = ("success", f"Board calibrated: {geometry.width_mm:.1f} × {geometry.height_mm:.1f} mm, saved to "
-                         f"config/board_calibration.yaml.")
+                         f"config/board_calibration.local.yaml.")
 
 
 def load_saved_calibration(ss):
-    """Once per session: take config/board_calibration.yaml if there is one."""
+    """Once per session: take config/board_calibration.local.yaml if there is one."""
     from .. import calibration
     if ss.get("calib_checked"):
         return
@@ -77,10 +77,10 @@ def load_saved_calibration(ss):
         try:
             g = BoardGeometry.from_calibration(calibration.CONFIG, margin_mm=float(ss.margin),
                                                marker_size_mm=float(ss.marker_mm))
-            g.source = "config/board_calibration.yaml"
+            g.source = "config/board_calibration.local.yaml"
             state.set_board(ss, g)
         except Exception as exc:
-            ss.msg = ("warning", f"config/board_calibration.yaml could not be read: {exc}")
+            ss.msg = ("warning", f"config/board_calibration.local.yaml could not be read: {exc}")
 
 
 MEASURE_FRAMES = 20            # "Measure now": frames averaged (~1 s)
@@ -350,7 +350,7 @@ def _touch_finished(ss):
 
 
 def _touch_apply(ss):
-    """Write the touched plane of the tool into config/board_calibration.yaml and use it."""
+    """Write the touched plane of the tool into config/board_calibration.local.yaml and use it."""
     import numpy as np
     import yaml
     from .. import calibration
@@ -384,14 +384,14 @@ def _touch_apply(ss):
     state.log(ss, f"Touched plane ({tool}) applied: {rep['offset']:+.1f} mm, {rep['tilt']:.2f}° against the "
                   "camera plane")
     ss.msg = ("success", f"{'Erasing' if tool == 'eraser' else 'Drawing'} now uses the plane the "
-                         f"{TOUCH_TOOL_NAME[tool]} touched (saved in config/board_calibration.yaml).")
+                         f"{TOUCH_TOOL_NAME[tool]} touched (saved in config/board_calibration.local.yaml).")
 
 
 def _reload_board(ss, what):
     from .. import calibration
     g = BoardGeometry.from_calibration(calibration.CONFIG, margin_mm=float(ss.margin),
                                        marker_size_mm=float(ss.marker_mm))
-    g.source = f"config/board_calibration.yaml ({what})"
+    g.source = f"config/board_calibration.local.yaml ({what})"
     state.set_board(ss, g)
 
 

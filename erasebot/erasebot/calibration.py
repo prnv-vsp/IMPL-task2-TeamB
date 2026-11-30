@@ -20,7 +20,17 @@ import numpy as np
 
 from .board import MARKER_IDS
 
-CONFIG = Path(__file__).resolve().parents[1] / "config" / "board_calibration.yaml"
+# The board calibration this PC uses: config/board_calibration.local.yaml, NOT tracked by git, so a "git pull" never
+# overwrites or blocks it. config/board_calibration.yaml (tracked) is only the starting point: copied once to the
+# local file when there is none yet (the lab PC's calibration carries over without anything to type).
+SHARED_CONFIG = Path(__file__).resolve().parents[1] / "config" / "board_calibration.yaml"
+CONFIG = SHARED_CONFIG.with_name("board_calibration.local.yaml")
+if not CONFIG.exists() and SHARED_CONFIG.exists():
+    try:
+        import shutil
+        shutil.copyfile(SHARED_CONFIG, CONFIG)
+    except OSError:
+        pass
 EDGE_MARGIN_PX = 15          # markers with a corner this close to the image edge are not trusted (Yash)
 STILL_RAD = 0.002            # max joint change while the frames are taken
 

@@ -39,7 +39,7 @@ TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}
 TOUCH_POSE_MAX_SPEED = 0.005  # m/s: touch descents in pose control start/stop without a ramp (a velocity step)
 TOUCH_POSE_TRAVEL = 0.15      # m/s average between the touch points (min-jerk peak ~0.28 m/s), as drawing's travel
 TOUCH_POSE_NEAR = 0.01       # m/s average for the move down to where the descent starts (a too long tool hits there)
-TOUCH_MOVE_STOP_N = 4.0       # N: touch, a move in the air stops if the force rises this much (the tool hit something)
+TOUCH_MOVE_STOP_N = 10.0      # N: touch, a move in the air stops if the force rises this much (the tool hit something)
 TOUCH_DESCENT_STOP_N = 10.0   # N: touch, safety stop in a descent above its in-air value (the plan stops at 3 N)
 
 

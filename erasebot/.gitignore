@@ -6,5 +6,5 @@ EraseBot.desktop
 offline_wheels/
 
 # machine-specific: written by the UI on the lab PC (a git pull must not overwrite them)
-config/board_calibration.yaml
+config/board_calibration.local.yaml
 config/gripper.json
