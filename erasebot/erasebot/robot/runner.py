@@ -35,7 +35,8 @@ PEN_WIDTH_MM = 2.5            # trace width a pen leaves (for the simulated boar
 
 # Tool tip below the Franka Hand TCP on the REAL robot (the sim uses the duster model for both).
 TOOL_TIP_BELOW_TCP = {"pen": 0.090, "eraser": None}
-TOUCH_POSE_MAX_SPEED = 0.005  # m/s: touch descents in pose control start/stop without a ramp (a velocity step)      # pen: MEASURE; eraser: Pranav's DUSTER_PAD_BELOW_TCP
+TOUCH_POSE_MAX_SPEED = 0.005  # m/s: touch descents in pose control start/stop without a ramp (a velocity step)
+TOUCH_POSE_TRAVEL = 0.05      # m/s average between the touch points (min-jerk peak ~0.09 m/s)      # pen: MEASURE; eraser: Pranav's DUSTER_PAD_BELOW_TCP
 
 
 def _corners(ms, extra) -> None:
@@ -565,13 +566,14 @@ class ImpedanceRunner:
             robot.set_EE(NE_T_EE.reshape(-1, order="F").tolist())          # O_T_EE = the tool tip / pad
             recover_if_needed(robot, self._log)
             T0 = as_T(robot.read_once().O_T_EE_c)
-            plan = TouchPlan(job.board, board, T0[:3, 3], T0[:3, :3], speed=speed,
+            plan = TouchPlan(job.board, board, T0[:3, 3], T0[:3, :3], speed=speed, travel=TOUCH_POSE_TRAVEL,
                              f_contact=float(st.extra.get("touch_contact_n", 1.0)), f_stop=f_stop)
             max_force = max(3 * f_stop, 10.0)
             self.result = None
             self._log(f"touch calibration, {len(plan.targets)} points, {tool} ({tip * 1000:.0f} mm below the hand TCP), "
-                      f"POSE control (straight moves), {speed * 1000:g} mm/s, stop at {f_stop:g} N, "
-                      f"safety stop {max_force:g} N")
+                      f"POSE control (straight moves, {TOUCH_POSE_TRAVEL * 1000:g} mm/s in the air), descent "
+                      f"{speed * 1000:g} mm/s, stop at {f_stop:g} N, safety stop {max_force:g} N above the in-air "
+                      "value during the descents")
             self._update(message="moving to the first point", forces=[])
 
             def on_status(t, tau, Tm, f_rel, stopping):
@@ -591,7 +593,7 @@ class ImpedanceRunner:
             reason, _ = run_pose_control(
                 lambda: robot.start_cartesian_pose_control(plf.ControllerMode.CartesianImpedance),
                 plan, board.normal, max_force, self._stop.is_set, on_status, settle_s=0.3,
-                observe=plan.observe, finished=lambda: plan.done_at is not None)
+                observe=plan.observe, finished=lambda: plan.done_at is not None, force_check=plan.excess_force)
             self.result = plan.result()
             got = sum(c is not None for c in plan.contacts)
             for name, h, fm in zip(*[plan.result().names, plan.result().heights_mm, plan.fmax]):

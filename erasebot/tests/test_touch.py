@@ -80,18 +80,20 @@ class TouchPoseControlTests(unittest.TestCase):
         R0 = np.diag([1.0, -1.0, -1.0])
         T0 = np.eye(4)
         T0[:3, :3], T0[:3, 3] = R0, b.to_base(0.2, 0.15, 0.15)
-        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002)
+        plan = TouchPlan(g, b, T0[:3, 3], R0, speed=0.002, travel=0.05)
 
         class Board3mmLower(FakeSession):                        # stiff arm: the tool is where it was commanded
             def readOnce(self):
                 s, d = super().readOnce()
                 f = 1000.0 * max(0.0, -0.003 - b.height(self.T[:3, 3]))
+                f += 12.0 if 1.0 < self.t < 2.0 else 0.0           # the estimate while moving fast / turning
                 s.O_F_ext_hat_K = list(-b.normal * f) + [0.0, 0.0, 0.0]
                 return s, d
 
         sess = Board3mmLower(T0)
         reason, _ = run_pose_control(lambda: sess, plan, b.normal, 10.0, lambda: False, settle_s=0.3,
-                                     observe=plan.observe, finished=lambda: plan.done_at is not None)
+                                     observe=plan.observe, finished=lambda: plan.done_at is not None,
+                                     force_check=plan.excess_force)       # as the runner does
         self.assertEqual(reason, "done")
         self.assertLess(sess.t, plan.duration - 5)               # descents cut at the stop force
         res = plan.result()
@@ -104,6 +106,20 @@ class TouchPoseControlTests(unittest.TestCase):
         self.assertLess(np.linalg.norm(X[0] - T0[:3, 3]), 1e-4)
         self.assertLess(np.linalg.norm(a, axis=1).max(), 5.0)    # Franka: 13 m/s^2
         self.assertLess(np.linalg.norm(v[-1]), 1e-3)
+
+    def test_real_overshoot_in_a_descent_stops(self):
+        g, b = BoardGeometry(width_mm=450, height_mm=300), TiltedBoard()
+        plan = TouchPlan(g, b, b.to_base(0.2, 0.15, 0.15), np.diag([1.0, -1.0, -1.0]), speed=0.002, f_stop=50.0)
+        t = 0.0
+        while t < plan.duration:                                  # to the first descent, past its in-air value
+            pos, _, _ = plan(t)
+            plan.observe(t, pos, 0.4)
+            if plan.current_target(t) == 0 and plan.excess_force(t, 0.4) is not None:
+                break
+            t += 0.001
+        self.assertAlmostEqual(plan.excess_force(t, 0.4), 0.0, places=6)
+        self.assertGreater(plan.excess_force(t, 12.4), 10.0)
+        self.assertIsNone(plan.excess_force(0.5, 30.0))           # in the air: no check
 
 
 if __name__ == "__main__":

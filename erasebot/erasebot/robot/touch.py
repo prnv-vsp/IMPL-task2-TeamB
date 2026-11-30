@@ -199,6 +199,16 @@ class TouchPlan:
         self.segs[i + 1].a = x
         self._retime(i + 1, self._t0[i] + s.duration)
 
+    def excess_force(self, t, f_normal):
+        """Force above the in-air value of the descent going on at plan time t, or None outside a descent / before
+        its in-air value is known. For a safety stop that the arm's force ESTIMATE cannot trip in the air (it is
+        off by several N while the arm moves fast or turns with an unmodelled tool)."""
+        i = self._index(t)
+        s = self.segs[i]
+        if s.kind != "descend" or s.target not in self._base:
+            return None
+        return float(f_normal) - self._base[s.target]
+
     def result(self) -> TouchResult:
         h = [None if c is None else float(self.board.height(c) * 1000) for c in self.contacts]
         return TouchResult([n for n, _ in self.targets], self.contacts, h, self.fmax)
