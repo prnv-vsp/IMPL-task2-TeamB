@@ -18,7 +18,10 @@ Stop it with `./stop_erasebot.sh`. Without hardware everything runs on fakes: a 
 simulated board, and a "UI demo" simulator that plays the paths back (Robot mode chooses it or MuJoCo for the
 *Simulate* buttons). Ink drawn in Drawing mode with *Simulate* shows up in Erase mode, and *Simulate* there wipes it.
 
-Tests: `.venv/bin/python -m unittest discover -s tests`
+## Tests: 
+Tests (from `erasebot/`): `../.venv/bin/python -m unittest discover -s tests` (or `python3 -m unittest discover -s tests` when `.venv` is activated).
+Trajectory test grids are in `tests/supereasy_grid.py`, `tests/easy_grid.py`, `tests/medium_grid.py`, `tests/hard_grid.py`, and `tests/crazyhard_grid.py`. From this folder, run `python3 tests/test_trajectory.py easy` (or `supereasy` / `medium` / `hard` / `crazyhard`) to print one selected path, its total length, planning time, and visit-order grid, or run `python3 tests/test_trajectory.py benchmark` to compare all difficulties at once.
+Run all trajectory assertions (including randomized fuzz tests) with `python3 -m unittest discover -s tests -p "test_trajectory.py" -v`.
 
 ## Modes
 
