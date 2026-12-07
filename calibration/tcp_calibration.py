@@ -47,6 +47,8 @@ import pinocchio as pin
 
 import calibration_sim as cal
 
+HAND_TCP_FROM_FLANGE = 0.1034                       # flange -> Franka Hand TCP [m], fixed by Franka
+
 APPROACH = 0.030       # m above the camera plane where the slow descent starts
 TRAVEL = 0.080         # m above the plane when moving between points
 OVERTRAVEL = 0.015     # m past the camera plane before giving up
@@ -516,7 +518,11 @@ def _detour(model, q_from, q_to, p_from, p_to, n):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--board', default=os.path.join(cal.PROJECT, 'board_calibration.yaml'))
-    ap.add_argument('--pen-length', type=float, required=True, help='nominal TCP -> pen tip along TCP z [m]')
+    pen = ap.add_mutually_exclusive_group(required=True)
+    pen.add_argument('--pen-length', type=float, help='nominal Hand TCP -> pen tip along TCP z [m]')
+    pen.add_argument('--flange-length', type=float,
+                     help=f'nominal flange -> pen tip [mm], e.g. 336.3; the model measures from the Hand TCP, '
+                          f'so this uses pen length = flange length - {HAND_TCP_FROM_FLANGE*1e3:.1f} mm')
     ap.add_argument('--contact-force', type=float, default=1.0, help='force along the normal that counts as contact [N]')
     ap.add_argument('--stop-force', type=float, default=3.0, help='stop the descent above this force [N]')
     ap.add_argument('--reflex-force', type=float, default=10.0,
@@ -533,6 +539,12 @@ def main():
     args = ap.parse_args()
     if not 0.001 <= args.speed <= 0.02:
         sys.exit('--speed is in m/s, between 0.001 and 0.02')
+    if args.flange_length is not None:
+        args.pen_length = args.flange_length / 1000.0 - HAND_TCP_FROM_FLANGE
+        print(f'Pen: {args.flange_length:.1f} mm from the flange = {args.pen_length*1e3:.1f} mm from the Hand TCP')
+    if not 0.02 <= args.pen_length <= 0.40:
+        sys.exit(f'pen length {args.pen_length*1e3:.1f} mm from the Hand TCP is outside 20..400 mm: '
+                 '--pen-length is in metres from the Hand TCP, --flange-length in mm from the flange')
     if not 0.2 <= args.contact_force < args.stop_force <= 10.0:
         sys.exit('need 0.2 <= --contact-force < --stop-force <= 10 N')
     if not args.stop_force + 2.0 <= args.reflex_force <= 30.0:
@@ -605,6 +617,8 @@ def main():
               f'angle to the camera plane: {tilt:.3f} deg')
         print(f'Pen length estimate: {L_est*1e3:.1f} mm  (nominal {args.pen_length*1e3:.1f} mm; '
               'only as good as the camera plane height)')
+        print(f'  = {(L_est + HAND_TCP_FROM_FLANGE)*1e3:.1f} mm from the flange  '
+              f'(nominal {(args.pen_length + HAND_TCP_FROM_FLANGE)*1e3:.1f} mm)')
         print('\n================ BOARD (touched plane, base frame, metres) ================')
         for i, p in zip(cal.MARKER_IDS, corners_t):
             print(f'  P{i} = [{p[0]:+.4f}, {p[1]:+.4f}, {p[2]:+.4f}]')
@@ -628,6 +642,9 @@ def main():
         out = {
             'pen_length_nominal': args.pen_length,
             'pen_length_estimate': float(L_est),
+            'frame': 'pen lengths from the Franka Hand TCP (flange + 0.1034 m along z)',
+            'flange_length_nominal': float(args.pen_length + HAND_TCP_FROM_FLANGE),
+            'flange_length_estimate': float(L_est + HAND_TCP_FROM_FLANGE),
             'touched_plane': {'n': nt.tolist(), 'd': float(dt), 'equation': 'n . p + d = 0',
                               'note': 'for the nominal pen tip; drawing with the nominal TCP on this plane is right'},
             'board': {'frame': 'robot base, metres',

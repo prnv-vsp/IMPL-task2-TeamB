@@ -48,6 +48,8 @@ external stop for steps 2 and 3.
 python3 calibration_real.py --ip 172.16.0.2 --marker-size 0.050
 # 2. pen in the gripper (hexagonal cap face against the attachments' lip)
 python3 tcp_calibration.py --ip 172.16.0.2 --pen-length 0.150 --board board_calibration.yaml
+# or give the length from the flange in mm (the script subtracts the 103.4 mm flange -> Hand TCP):
+python3 tcp_calibration.py --ip 172.16.0.2 --flange-length 336.3 --board board_calibration.yaml
 # 3. duster in the gripper (handle end against the lip)
 python3 tcp_calibration_duster.py --ip 172.16.0.2 --board board_calibration.yaml
 # wipe on the touched plane (same nominal pad offset: impedance_sim/config.py DUSTER_PAD_BELOW_TCP)
