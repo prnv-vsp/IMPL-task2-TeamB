@@ -526,6 +526,9 @@ def main():
         arm.publish(make_markers(targets, contacts, text=f'{now["name"]}: s = {s*1e3:5.1f} mm   F = {F:4.1f} N'))
 
     try:
+        # a point with no IK, or near a singularity / joint limit (e.g. with a long pen), is moved towards the centre
+        print('Singularity / joint-limit check of every pose (above the point, the whole descent):')
+        targets = avoid_singular(model, targets, n, arm.q())
         plan = plan_touches(model, targets, n, arm.q())
         print(f'Touch points (base frame), pen along -normal {np.round(-n, 4).tolist()}:')
         for name, p, *_ in plan:
