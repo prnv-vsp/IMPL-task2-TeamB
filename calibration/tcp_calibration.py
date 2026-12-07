@@ -480,13 +480,37 @@ def plan_touches(model, targets, n, q_start):
             sys.exit(f'No IK solution for the touch point {name} at {np.round(p, 3).tolist()}')
         plan.append((name, p, q_up, q_app, line))
         seed = q_up
-    q_prev = q_start
+    # where the arm starts: its tool tip projected onto the touch points' plane (lifts are measured from there)
+    tip = model.tip_pose(q_start).translation
+    q_prev, p_prev, out = q_start, tip - n * (n @ (tip - plan[0][1])), []
     for name, p, q_up, q_app, line in plan:
-        if not model.path_clear(q_prev, q_up) or not model.path_clear(q_up, q_app):
-            sys.exit(f'Moving to the touch point {name} would hit the board (model check). Move the arm '
-                     'higher (e.g. to the camera master view) and start again.')
-        q_prev = q_up
-    return plan
+        via = _detour(model, q_prev, q_up, p_prev, p, n)
+        if via is None or not model.path_clear(q_up, q_app):
+            sys.exit(f'Moving to the touch point {name} would hit the board (model check), also over the board at '
+                     f'{", ".join(f"{h*1e3:.0f}" for h in LIFTS)} mm. Move the arm higher (e.g. to the camera '
+                     'master view) and start again.')
+        if via:
+            print(f'  {name}: the direct move would hit the board (model check): going over it instead '
+                  f'({(n @ (model.tip_pose(via[0]).translation - p_prev))*1e3:.0f} mm above the board)')
+        out.append((name, p, q_up, q_app, line, via))
+        q_prev, p_prev = q_up, p
+    return out
+
+
+LIFTS = (0.15, 0.25, 0.35)   # m above the board: detour heights when a direct move between touch points would hit it
+
+
+def _detour(model, q_from, q_to, p_from, p_to, n):
+    """Joint poses to pass on the way q_from -> q_to: [] if the direct move is clear of the board, else straight up
+    above p_from to the lowest LIFTS height whose route (up, across, down to q_to) is clear; None if none is."""
+    if model.path_clear(q_from, q_to):
+        return []
+    for h in LIFTS:
+        qa = model.ik(p_from + n * h, -n, q_from)
+        qb = None if qa is None else model.ik(p_to + n * h, -n, qa)
+        if qb is not None and all(model.path_clear(a, b) for a, b in ((q_from, qa), (qa, qb), (qb, q_to))):
+            return [qa, qb]
+    return None
 
 
 def main():
@@ -541,8 +565,10 @@ def main():
             sys.exit('aborted, the arm did not move')
         arm.publish(make_markers(targets, contacts))
 
-        for name, p, q_up, q_app, line in plan:
+        for name, p, q_up, q_app, line, via in plan:
             now['name'] = name
+            for q in via:                                        # over the board, if the direct move would hit it
+                arm.move_joints(q, args.joint_speed)
             arm.move_joints(q_up, args.joint_speed)
             arm.move_joints(q_app, args.joint_speed / 3)
             tip0 = model.tip_pose(arm.q()).translation
