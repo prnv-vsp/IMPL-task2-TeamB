@@ -562,7 +562,7 @@ def _touch_card(st, board):
         st.radio("Tool", ["pen", "eraser"], key="touch_tool", horizontal=True,
                  format_func={"pen": "Pen", "eraser": "Eraser"}.get)
         if ss.touch_tool == "pen":
-            st.number_input("Pen tip below the hand TCP (mm)", 20.0, 250.0, step=1.0, key="pen_tip_mm",
+            st.number_input("Pen tip below the hand TCP (mm)", 20.0, None, step=1.0, key="pen_tip_mm",
                             help="Nominal pen length: hand TCP (between the fingertips, at their tip) down to the pen "
                                  "tip. Yash's touch-off (--pen-length) and drawing use it; a few mm off is fine: the "
                                  "touched plane is measured for this length.")
