@@ -56,8 +56,8 @@ EDGE_MARGIN_PX = 15           # ignore markers with a corner this close to the i
 class Robot:
     """FR3 + hand + camera mount + D435 + board (+ tools), loaded in Pinocchio."""
 
-    def __init__(self, pen_case='none', camera_side=1, pen_length=None):
-        extra = [] if pen_length is None else [f'pen_length:={pen_length}']
+    def __init__(self, pen_case='none', camera_side=1, pen_length=None, xacro_args=()):
+        extra = ([] if pen_length is None else [f'pen_length:={pen_length}']) + list(xacro_args)
         try:
             urdf = subprocess.run([sys.executable, BUILD, 'hand:=true', f'pen_case:={pen_case}',
                                    f'camera_side:={camera_side}', *extra],

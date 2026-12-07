@@ -80,6 +80,22 @@ def load_board(path):
     return corners, n, d
 
 
+BOARD_MARGIN = 0.05    # m: the model board reaches this far past the marker corners
+
+
+def board_xacro_args(corners):
+    """Put the model's collision board where the calibrated board is: a flat plate under the marker corners
+    (top at the lowest corner, so a tilted board is never above the real one), BOARD_MARGIN past them.
+    Without this the model has the fixed board of the URDF (z -10 mm, x -0.50..0.90, y -1.00..-0.10)."""
+    lo, hi = corners[:, :2].min(axis=0) - BOARD_MARGIN, corners[:, :2].max(axis=0) + BOARD_MARGIN
+    z = corners[:, 2].min()
+    print(f'Model board (collision check): top at z {z*1e3:.1f} mm, x {lo[0]:.3f}..{hi[0]:.3f} m, '
+          f'y {lo[1]:.3f}..{hi[1]:.3f} m (board corners z {corners[:, 2].min()*1e3:.1f}..'
+          f'{corners[:, 2].max()*1e3:.1f} mm)')
+    return (f'board_z:={z}', f'board_x_min:={lo[0]}', f'board_x_max:={hi[0]}',
+            f'board_y_min:={lo[1]}', f'board_y_max:={hi[1]}')
+
+
 def touch_targets(corners, reach=REACH, reach_min=REACH_MIN):
     """Centre + 25 % in from each marker. A point whose pose 80 mm above the board is further than `reach` from
     the robot base is pulled in towards the centre (as erasebot/robot/touch.py): the FR3 reaches ~0.855 m."""
@@ -141,8 +157,9 @@ def find_contact(s, F, f_contact, confirm=CONFIRM):
 class Model:
     """Our FR3 model with the pen along TCP z; IK for the pen tip."""
 
-    def __init__(self, pen_length, camera_side):
-        self.r = cal.Robot(pen_case='A', camera_side=camera_side, pen_length=pen_length)
+    def __init__(self, pen_length, camera_side, corners=None):
+        self.r = cal.Robot(pen_case='A', camera_side=camera_side, pen_length=pen_length,
+                           xacro_args=() if corners is None else board_xacro_args(corners))
         self.tip = self.r.model.getFrameId('pen_tip')
 
     def tip_pose(self, q):
@@ -554,7 +571,7 @@ def main():
 
     corners, n, d = load_board(args.board)
     targets = touch_targets(corners)
-    model = Model(args.pen_length, args.camera_side)
+    model = Model(args.pen_length, args.camera_side, corners)
     arm = (SimArm if args.sim else FrankaArm)(args, model)
     contacts, log, now = [], [], {'name': ''}
 
